@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { authFetch, authFetchOk } from '../lib/auth'
+import { runAndFollow } from '../lib/deployOutcome'
 import { formatDate, formatDateTime } from '../lib/time'
 import { useToast } from './Toast'
 import {
@@ -137,14 +138,29 @@ function AgentDetail() {
   async function handleAction(path, method = 'POST', body = null) {
     // A redeploy request lasts as long as the deploy; show its log while it runs.
     if (path === 'redeploy') setTab('deployments')
-    try {
-      await authFetchOk(`/api/agents/${id}/${path}`, {
-        method,
-        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+    const send = () => authFetchOk(`/api/agents/${id}/${path}`, {
+      method,
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+    })
+    if (path === 'redeploy') {
+      // A proxy can cut a long redeploy off (Cloudflare: 524 after 100 s) while
+      // the panel finishes it; read the result from the deployment log then.
+      const listDeployments = async () =>
+        (await (await authFetchOk(`/api/agents/${id}/deployments`)).json()).deployments || []
+      const outcome = await runAndFollow(send, listDeployments, {
+        onCutOff: () => notify('info', 'The connection was cut off, but the deploy goes on — following it in Deployments')
       })
+      if (outcome.status === 'succeeded') notify('success', `${path} sent`)
+      else if (outcome.status === 'unknown') notify('warning', 'Still deploying — see the Deployments tab')
+      else notify('error', `${path}: ${outcome.error || outcome.status}`)
+      await fetchAgent()
+      fetchLogs()
+      return
+    }
+    try {
+      await send()
       notify('success', `${path} sent`)
       await fetchAgent()
-      if (path === 'redeploy') fetchLogs()
     } catch (err) { notify('error', path + ': ' + err.message) }
   }
 
