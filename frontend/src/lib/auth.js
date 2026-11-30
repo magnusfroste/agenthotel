@@ -45,7 +45,11 @@ export async function authFetchOk(url, options = {}) {
     } catch (_) {
       // Non-JSON body (proxy error page, empty 502) — keep the status message.
     }
-    throw new Error(message);
+    // The status travels with the error, so a caller can tell a proxy that cut
+    // the request off (524, 502) from the panel refusing it (lib/deployOutcome.js).
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   return res;
 }

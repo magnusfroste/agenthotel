@@ -3,6 +3,7 @@ import UpdateDot from './UpdateDot'
 import { useAgentUpdates, refreshAgentUpdates, updateText } from '../lib/agentUpdates'
 import { Link, useSearchParams } from 'react-router-dom'
 import { authFetch, authFetchOk } from '../lib/auth'
+import { runAndFollow } from '../lib/deployOutcome'
 import { useToast } from './Toast'
 import { Trash2, Globe, Package, ExternalLink, Play, Square, MoreHorizontal, Bot, Plus, Layers, Upload, Activity, Loader, RefreshCw, LayoutGrid, List, AlertTriangle } from 'lucide-react'
 import RuntimeMark from './RuntimeMark'
@@ -179,17 +180,23 @@ function Agents() {
     const why = status && status.updateAvailable ? `\n\n${updateText(status)}` : ''
     if (!confirm(`${rebuild ? 'Rebuild the image of' : 'Redeploy'} ${agent.name}? The agent restarts.${why}`)) return
     // The request lasts as long as the deploy, so the card shows the build
-    // while it runs and the toast comes when it is done.
-    const done = authFetchOk(`/api/agents/${agent.id}/redeploy`, {
+    // while it runs and the toast comes when it is done. A proxy can cut the
+    // request off first (Cloudflare: 524 after 100 s); then the result is read
+    // from the agent's deployment log instead (lib/deployOutcome.js).
+    const listDeployments = async () =>
+      (await (await authFetchOk(`/api/agents/${agent.id}/deployments`)).json()).deployments || []
+    const start = () => authFetchOk(`/api/agents/${agent.id}/redeploy`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(rebuild ? { rebuild: true } : {})
     })
     setTimeout(fetchAgents, 1500)
-    try {
-      await done
-      toast.success(`${agent.name} ${rebuild ? 'rebuilt' : 'redeployed'}`)
-    } catch (err) { toast.error(`${agent.name}: redeploy failed — ${err.message}`) }
+    const outcome = await runAndFollow(start, listDeployments, {
+      onCutOff: () => toast.info(`${agent.name}: the connection was cut off, but the deploy goes on — following it here`)
+    })
+    if (outcome.status === 'succeeded') toast.success(`${agent.name} ${rebuild ? 'rebuilt' : 'redeployed'}`)
+    else if (outcome.status === 'unknown') toast.warning(`${agent.name}: still deploying — see its Deployments tab`)
+    else toast.error(`${agent.name}: redeploy failed — ${outcome.error || outcome.status}`)
     fetchAgents()
     refreshAgentUpdates()
   }
