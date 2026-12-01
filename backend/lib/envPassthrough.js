@@ -10,7 +10,7 @@
 // given to the container, so the ZeroClaw template's settings did nothing.
 // The panel's own config keys (domain, volumes) start in lower case and stay
 // out.
-const INTERNAL_KEYS = new Set(['domain', 'volumes', 'CUSTOM_ENV', 'MEMORY_LIMIT_MB', 'CPU_LIMIT', 'CONTAINER_RUNTIME']);
+const INTERNAL_KEYS = new Set(['domain', 'volumes', 'CUSTOM_ENV', 'MEMORY_LIMIT_MB', 'CPU_LIMIT', 'PIDS_LIMIT', 'CONTAINER_RUNTIME']);
 
 const ENV_KEY_RE = /^[A-Z][A-Za-z0-9_]*$/;
 

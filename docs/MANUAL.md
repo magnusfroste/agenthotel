@@ -468,6 +468,7 @@ Agents can never starve the panel or freeze the host:
 - Panel containers run at 2048 CPU shares with `oom_score_adj: -500` — under load the panel always wins, and the kernel OOM-kills a runaway agent before touching the panel.
 - CPU shares only matter under saturation; agents freely use idle capacity.
 - Per agent: set `CPU_LIMIT` (cores) / `MEMORY_LIMIT_MB` on the Environment tab, applied on redeploy. Host-wide defaults: `DEFAULT_AGENT_CPU` / `DEFAULT_AGENT_MEM_MB` in the backend environment.
+- Processes and threads: every guest may hold 512 (Docker's pids limit, so a runaway agent cannot fork-bomb the host). A busy Hermes with many MCP servers and parallel jobs can reach that and fail replies with "can't start new thread". Raise it per agent with `PIDS_LIMIT` (applied on redeploy), or live with `POST /api/agents/:id/resources` and `pidsLimit` in the body; host-wide default `DEFAULT_AGENT_PIDS`. Values below 64 are ignored.
 - Limits apply to containers created after the change — redeploy existing agents to enforce them.
 
 ## Guest Isolation
