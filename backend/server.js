@@ -30,6 +30,7 @@ const guestDomain = require('./lib/guestDomain');
 const { createDomainCheck } = require('./lib/domainCheck');
 const { timeZoneProblem } = require('./lib/timeZone');
 const containerRuntime = require('./lib/containerRuntime');
+const { resolvePidsLimit, parsePids, MIN_PIDS } = require('./lib/pidsLimit');
 const volumeTar = require('./lib/volumeTar');
 const netbirdPublish = require('./lib/netbirdPublish');
 const { sendNotification, anyChannelConfigured } = require('./lib/notify');
@@ -2742,8 +2743,8 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
   // the panel or freeze the host (panel containers run with high cpu-shares
   // and a negative oom_score_adj — see docker-compose.yml). Defaults come
   // from host-wide env vars; per-agent overrides live in the agent config
-  // (MEMORY_LIMIT_MB / CPU_LIMIT). Set a very high value to opt out.
-  const { MEMORY_LIMIT_MB, CPU_LIMIT, [containerRuntime.CONFIG_KEY]: _containerRuntime, ...envConfig } = config;
+  // (MEMORY_LIMIT_MB / CPU_LIMIT / PIDS_LIMIT). Set a very high value to opt out.
+  const { MEMORY_LIMIT_MB, CPU_LIMIT, PIDS_LIMIT, [containerRuntime.CONFIG_KEY]: _containerRuntime, ...envConfig } = config;
   // The runtime the guest runs under (lib/containerRuntime.js). Checked before
   // the image is built, so a guest that asked for one this host lacks fails at
   // once and clearly rather than at createContainer.
@@ -2771,6 +2772,7 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
   const hostDefaultMB = parseInt(process.env.DEFAULT_AGENT_MEM_MB) || 1024;
   const memLimitMB = parseInt(MEMORY_LIMIT_MB) || Math.max(runtimeFloorMB, hostDefaultMB);
   const cpuLimit = parseFloat(CPU_LIMIT) || parseFloat(process.env.DEFAULT_AGENT_CPU) || 1;
+  const pidsLimit = resolvePidsLimit(PIDS_LIMIT, process.env.DEFAULT_AGENT_PIDS);
 
   // The image is built before anything is torn down — by the caller when it
   // wants the old container to keep serving meanwhile, and here otherwise. A
@@ -2869,7 +2871,7 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
       // Lose the CPU contention battle against the panel (which runs at
       // 2048 shares), get OOM-killed before it, and never fork-bomb the host.
       CpuShares: 256,
-      PidsLimit: 512,
+      PidsLimit: pidsLimit,
       OomScoreAdj: 500,
       Binds: volumes
     },
@@ -3543,10 +3545,17 @@ app.post('/api/agents/:id/resources', requireAuth, async (req, res) => {
     const cpus = parseFloat(req.body?.cpus);
     if (!Number.isFinite(memoryMB) || memoryMB < 128) return res.status(400).json({ error: 'memoryMB must be at least 128' });
     if (!Number.isFinite(cpus) || cpus < 0.25) return res.status(400).json({ error: 'cpus must be at least 0.25' });
+    // Optional: the thread/process cap (lib/pidsLimit.js). Left out, the saved
+    // value stays as it is, so the Resources panel that only sends memory and
+    // CPU never resets it.
+    const hasPids = req.body?.pidsLimit !== undefined && req.body?.pidsLimit !== null;
+    const pidsLimit = hasPids ? parsePids(req.body.pidsLimit) : null;
+    if (hasPids && !pidsLimit) return res.status(400).json({ error: `pidsLimit must be a whole number of at least ${MIN_PIDS}` });
 
     const config = JSON.parse(agent.config || '{}');
     config.MEMORY_LIMIT_MB = String(memoryMB);
     config.CPU_LIMIT = String(cpus);
+    if (pidsLimit) config.PIDS_LIMIT = String(pidsLimit);
     db.prepare('UPDATE agents SET config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
       .run(JSON.stringify(config), req.params.id);
 
@@ -3561,7 +3570,8 @@ app.post('/api/agents/:id/resources', requireAuth, async (req, res) => {
           // update() must restate it or shrinking Memory below the old swap
           // ceiling is rejected.
           MemorySwap: memoryMB * 1024 * 1024 * 2,
-          NanoCpus: Math.round(cpus * 1e9)
+          NanoCpus: Math.round(cpus * 1e9),
+          ...(pidsLimit ? { PidsLimit: pidsLimit } : {})
         });
         applied = 'live';
       }
@@ -3575,8 +3585,9 @@ app.post('/api/agents/:id/resources', requireAuth, async (req, res) => {
         : `on next deploy (live update failed: ${e.message})`;
     }
 
-    logEvent('agent.resources', agent.id, `Resource limits set to ${memoryMB} MB / ${cpus} CPU (${applied})`);
-    res.json({ updated: true, applied, memoryMB, cpus });
+    const pidsNote = pidsLimit ? ` / ${pidsLimit} pids` : '';
+    logEvent('agent.resources', agent.id, `Resource limits set to ${memoryMB} MB / ${cpus} CPU${pidsNote} (${applied})`);
+    res.json({ updated: true, applied, memoryMB, cpus, ...(pidsLimit ? { pidsLimit } : {}) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3669,7 +3680,7 @@ function withCurrentLimits(agentId, config) {
   try {
     const saved = JSON.parse(db.prepare('SELECT config FROM agents WHERE id = ?').get(agentId)?.config || '{}');
     const out = { ...config };
-    for (const key of ['MEMORY_LIMIT_MB', 'CPU_LIMIT']) {
+    for (const key of ['MEMORY_LIMIT_MB', 'CPU_LIMIT', 'PIDS_LIMIT']) {
       if (saved[key] !== undefined) out[key] = saved[key];
     }
     // The runtime too, and its removal: one cleared during a build means the
