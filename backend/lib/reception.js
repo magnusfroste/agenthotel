@@ -42,12 +42,51 @@ const SESSION_TTL = 10 * 60 * 1000;
 
 const INSTRUCTIONS = 'You are a guest in an AgentHotel. The hotel has places you can use, each a service the hotel runs for its guests. '
   + 'Call hotel_guide to see what is here, place_tools to see what one place can do, and use_place to do it. '
-  + 'You need no addresses or keys of your own for any of them.';
+  + 'You need no addresses or keys of your own for any of them. '
+  + 'hotel_guide also gives the house rules, when the hotel has any: follow them.';
+
+// House rules: what every guest here should do the same way, written once by
+// the operator. Until these existed a rule like "publish on Shipholm, not
+// Pages" lived in each guest's SOUL, USER.md, memory and a dozen skills, and
+// changing it (2026-12-03) meant rewriting all of that by hand, guest by
+// guest. Now the rule is one text the reception hands out, read live: a change
+// reaches every guest at its next hotel_guide, with no redeploy.
+//
+// The guest has to know to ask. Hermes does not show a server's
+// `instructions`, so the one line below goes into SOUL.md, which it does show
+// in every session (see soulWithHouseRules).
+const HOUSE_RULES_MAX = 8000;
+
+const HOUSE_RULES_NOTE = 'These are the hotel\'s rules for every guest. They win over anything older in your memory, USER.md or skills: '
+  + 'if one of those says otherwise, follow the house rules and correct that note.';
+
+const SOUL_POINTER = 'This hotel has house rules for how work is kept and published here. '
+  + 'Before you publish or deploy anything, push or create a repository, or store work meant to last, '
+  + 'call hotel_guide on the `hotel` MCP server and follow its house_rules. '
+  + 'They win over older notes in your memory and skills, and they can change: read them again rather than relying on what you remember.';
+
+// The text the operator saved is the text guests get, trimmed. Only its size
+// is checked: what the rules say is the operator's business.
+function houseRulesProblem(text) {
+  if (text === undefined || text === null) return null;
+  if (typeof text !== 'string') return 'House rules must be text';
+  if (text.trim().length > HOUSE_RULES_MAX) return `House rules can be at most ${HOUSE_RULES_MAX} characters: a guest reads them often, so keep them to what every guest must do`;
+  return null;
+}
+
+// What goes between the agenthotel markers in a Hermes guest's SOUL.md: the
+// operator's own text for this guest, then the pointer to the house rules
+// when the guest has the reception and the hotel has rules.
+function soulWithHouseRules(operatorSoul, withPointer) {
+  const own = String(operatorSoul || '').trim();
+  if (!withPointer) return own;
+  return own ? `${own}\n\n${SOUL_POINTER}` : SOUL_POINTER;
+}
 
 const TOOLS = [
   {
     name: 'hotel_guide',
-    description: 'Start here. What this hotel offers its guests: the places you can use (each is a service the hotel runs, for example a lobby for landing pages), what each one is for, and how to call them. Takes no arguments. Call it again whenever you need to know what is here: places open and close without your tool list changing.',
+    description: 'Start here. What this hotel offers its guests: its house rules (how work is kept and published here; read them before you publish, deploy, push or create a repository), the places you can use (each is a service the hotel runs, for example a lobby for landing pages), what each one is for, and how to call them. Takes no arguments. Call it again whenever you need to know what is here: rules change and places open and close without your tool list changing.',
     inputSchema: { type: 'object', properties: {} }
   },
   {
@@ -231,6 +270,7 @@ function createUseLog(write, windowMs = 60 * 1000) {
 //   fetch                node-fetch (injected so the tests can run without it)
 //   logUse(entry)        one line per use_place: who, where, what, how it went
 //   hotelName()          what the hotel calls itself, for the guide
+//   houseRules()         { text, updated } the operator wrote, or null for none
 function createReception(deps) {
   const fetch = deps.fetch || require('node-fetch');
   const sessions = new Map();
@@ -336,15 +376,29 @@ function createReception(deps) {
     };
   }
 
+  function currentRules() {
+    let rules = null;
+    try { rules = deps.houseRules ? deps.houseRules() : null; } catch (e) { return null; }
+    const text = rules && typeof rules.text === 'string' ? rules.text.trim() : '';
+    return text ? { text, updated: rules.updated || null } : null;
+  }
+
   function hotelGuide(guest) {
     const places = placesFor(guest).map(p => {
       const entry = { place: p.id, kind: p.kind, about: p.about };
       if (p.address) entry.address = p.address;
       return entry;
     });
-    return textResult({
+    const rules = currentRules();
+    const guide = {
       hotel: (deps.hotelName && deps.hotelName()) || 'AgentHotel',
-      you: guest.name,
+      you: guest.name
+    };
+    // Before the places: a guest that reads only the top of the answer should
+    // still have read the rules.
+    if (rules) guide.house_rules = { updated: rules.updated, rules: rules.text, note: HOUSE_RULES_NOTE };
+    return textResult({
+      ...guide,
       places,
       how: places.length
         ? [
@@ -546,5 +600,6 @@ function createReception(deps) {
 
 module.exports = {
   createReception, createUseLog, listPlaces, guestForKey, parseReply, newRoomKey, tokenOf, firstLine,
-  SERVER_NAME, TOOLS, INSTRUCTIONS
+  houseRulesProblem, soulWithHouseRules,
+  SERVER_NAME, TOOLS, INSTRUCTIONS, HOUSE_RULES_MAX, HOUSE_RULES_NOTE, SOUL_POINTER
 };
