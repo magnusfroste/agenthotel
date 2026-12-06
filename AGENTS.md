@@ -15,7 +15,7 @@ The backend also runs with `pid: host` + `privileged: true` so the Server Consol
 
 The panel is self-protecting (no Docker Swarm — deliberately, plain Docker only):
 - Panel containers (backend/frontend/caddy) run with `cpu_shares: 2048` and `oom_score_adj: -500`
-- Agent containers are created with `cpu_shares: 256`, `OomScoreAdj: 500`, `PidsLimit: 512`, plus CPU/RAM caps (defaults 1 core / 1024 MB, overridable per agent via `CPU_LIMIT` / `MEMORY_LIMIT_MB` in the agent config, host-wide via `DEFAULT_AGENT_CPU` / `DEFAULT_AGENT_MEM_MB`)
+- Agent containers are created with `cpu_shares: 256`, `OomScoreAdj: 500`, `PidsLimit` from `PIDS_LIMIT` (default 512, `DEFAULT_AGENT_PIDS` host-wide; `backend/lib/pidsLimit.js`), plus CPU/RAM caps (defaults 1 core / 1024 MB, overridable per agent via `CPU_LIMIT` / `MEMORY_LIMIT_MB` in the agent config, host-wide via `DEFAULT_AGENT_CPU` / `DEFAULT_AGENT_MEM_MB`)
 - Shares only matter under CPU saturation, so agents use all idle capacity but can never starve the panel
 - Agent containers run under Docker's default runtime (runc) unless `CONTAINER_RUNTIME` in the agent config, the `default_container_runtime` setting or `DEFAULT_AGENT_RUNTIME` names another registered one, such as gVisor's `runsc` (`backend/lib/containerRuntime.js`). It is checked against `docker info` before a guest is torn down, and never passed to the guest as env
 
@@ -250,7 +250,7 @@ holds what you work with — Chat, Templates, Connect (wiring your own AI
 agents to the hotel over MCP), Docs — and, on the right, *New
 agent* (Agent / From a template / Compose), the light/dark/system switch and
 the account menu. The **sidebar**
-holds what you look after: *Dashboard* (`/`, the numbers: `Home.jsx`) and *Agents & apps* (`/agents`, every guest, grouped as agents, tools and apps: `Agents.jsx`; each guest named by its template — *Take*, *Reports*, *Hermes Agent* — from the `template` column, `lib/agentTemplate.js`), then *Needs attention*: only the guests that need something, worst first, each with why, ten at most (`backend/lib/attention.js`, `frontend/src/lib/attention.js`; 2026-11-24 — the full list of guests had grown past what a sidebar can show with the broken one findable in it), then Infrastructure (Providers,
+holds what you look after: *Dashboard* (`/`, the numbers: `Home.jsx`) and *Agents & apps* (`/agents`, every guest, grouped as agents, tools and apps: `Agents.jsx`; each guest named by its template — *Take*, *Reports*, *Hermes Agent* — from the `template` column, `lib/agentTemplate.js`), then *Needs attention*: only the guests that need something, worst first, each with why, ten at most (`backend/lib/attention.js`, `frontend/src/lib/attention.js`; threads near the cap and cron jobs that keep failing come from `collectGuestStrain` in `server.js`, `lib/pidsUsage.js` and `lib/cronHealth.js`, read every five minutes, threads on the host via nsenter since the panel has its own cgroup namespace; 2026-11-24 — the full list of guests had grown past what a sidebar can show with the broken one findable in it), then Infrastructure (Providers,
 Domains, Certificates, Console, System, Settings), and in its footer the host
 IP (one click copies it, for a DNS A record) above the version. A new page goes
 in one of those two places, not both.

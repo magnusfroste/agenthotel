@@ -1318,16 +1318,22 @@ app.get('/api/agents', requireAuth, (req, res) => {
   const meta = guestKindMeta();
   res.json(agents.map(a => {
     const summary = modelErrors.summarize(modelErrorState.get(a.id)?.errors || []);
+    const pids = pidsState.get(a.id)?.usage || null;
+    const cron = cronState.get(a.id)?.summary || { count: 0 };
     return {
       ...a,
       kind: require('./lib/activity').kindOf(a, meta),
       modelErrors: summary,
+      pids,
+      cronFailing: cron,
       // What the sidebar lists, and why (lib/attention.js); null when nothing.
       attention: attention.assess(a, {
         lastLifecycle: events.lifecycle[a.id] || null,
         lastProblemAt: events.problem[a.id] || null,
         uptimeDown: uptimeState.get(a.id)?.up === false,
-        modelErrors: summary
+        modelErrors: summary,
+        pids,
+        cron
       })
     };
   }));
@@ -1506,7 +1512,7 @@ app.get('/api/agents/:id', requireAuth, (req, res) => {
   // code comes from belongs with the source, not in a list of environment
   // variables. Sending the declaration rather than a list of key names keeps
   // that decision with the plugin that owns the field.
-  res.json({ ...agent, config, source, configFields: plugin?.configFields || [], canSelfTest: typeof plugin?.selfTest === 'function', hasRuntimeImage: Boolean(plugin && typeof plugin.prepareBuild !== 'function' && require('./lib/runtimeImage').baseImageFor(agent.runtime)) });
+  res.json({ ...agent, config, source, configFields: plugin?.configFields || [], canSelfTest: typeof plugin?.selfTest === 'function', cronFailing: cronState.get(agent.id)?.summary || { count: 0 }, hasRuntimeImage: Boolean(plugin && typeof plugin.prepareBuild !== 'function' && require('./lib/runtimeImage').baseImageFor(agent.runtime)) });
 });
 
 // Per-service export: the agent's full configuration as a
@@ -4237,11 +4243,19 @@ app.get('/api/agents/:id/stats', requireAuth, async (req, res) => {
       tx += iface.tx_bytes || 0;
     }
 
+    // Threads and processes against the cap (lib/pidsUsage.js). Docker gives
+    // the count now; the peak since start comes from the last strain round,
+    // since Docker does not report it.
+    const pidsMax = stats.pids_stats?.limit || null;
+    const pidsNow = stats.pids_stats?.current ?? null;
+    const peak = pidsState.get(req.params.id)?.usage?.peak ?? null;
+
     res.json({
       running: true,
       cpu: { pct: cpuPct },
       mem: { used: memUsed, limit: memLimit, pct: memLimit > 0 ? Math.round(memUsed / memLimit * 1000) / 10 : 0 },
-      network: { rx, tx }
+      network: { rx, tx },
+      pids: pidsNow === null ? null : { current: pidsNow, peak: peak === null ? null : Math.max(peak, pidsNow), max: pidsMax }
     });
   } catch (err) {
     if (err.statusCode === 404) return res.json({ running: false });
@@ -6243,6 +6257,89 @@ async function collectModelErrors() {
   }
 }
 
+// Strain a guest cannot report itself: threads against its cap
+// (lib/pidsUsage.js) and scheduled jobs that keep failing (lib/cronHealth.js).
+// Read every five minutes like the model errors; the sidebar says which guest
+// and why, and the phone hears once per new problem.
+const pidsUsage = require('./lib/pidsUsage');
+const cronHealth = require('./lib/cronHealth');
+const pidsState = new Map(); // agent id -> { usage, alerted: 'near'|'cap'|null }
+const cronState = new Map(); // agent id -> { summary, alerted: Set of job keys }
+
+function readHostPids(script) {
+  return new Promise((resolve) => {
+    execFile('nsenter', [...HOST_NS_ARGS, '/bin/sh', '-c', script], { timeout: 15000, maxBuffer: 256 * 1024 },
+      (err, stdout) => resolve(err && !stdout ? '' : String(stdout || '')));
+  });
+}
+
+async function collectPidsUsage(agents) {
+  if (!hostExecAvailable()) return;
+  const byPid = new Map();
+  for (const agent of agents) {
+    const info = await docker.getContainer(containerNameFor(runtimes, agent)).inspect().catch(() => null);
+    if (info?.State?.Running && info.State.Pid) byPid.set(info.State.Pid, agent);
+  }
+  const script = pidsUsage.usageScript([...byPid.keys()]);
+  if (!script) return;
+  const usage = pidsUsage.parseUsage(await readHostPids(script));
+  for (const [pid, agent] of byPid) {
+    const u = usage.get(pid);
+    if (!u) continue;
+    const prev = pidsState.get(agent.id);
+    const verdict = pidsUsage.assess(u)?.kind || null;
+    // Once per step up (near, then cap); quiet again once it is fine, so the
+    // next crossing is news. The first look after a panel start only learns.
+    const alerted = prev ? prev.alerted : verdict;
+    pidsState.set(agent.id, { usage: u, alerted: verdict ? alerted : null });
+    if (!prev || !verdict || verdict === alerted || (alerted === 'cap' && verdict === 'near')) continue;
+    pidsState.get(agent.id).alerted = verdict;
+    const msg = pidsUsage.notification(agent.name, u);
+    logEvent('agent.warning', agent.id, msg);
+    sendNotification(db, `AgentHotel: ${msg}`).catch(() => {});
+  }
+}
+
+async function collectCronHealth(agents) {
+  for (const agent of agents) {
+    const plugin = runtimes[agent.runtime];
+    if (!plugin || !plugin.cronJobsCommand) continue;
+    let fail;
+    try {
+      const r = await execInAgent(docker, agent.id, plugin.cronJobsCommand, {
+        timeoutMs: 15000, container: containerNameFor(runtimes, agent)
+      });
+      if (r.exitCode !== 0) continue;
+      fail = cronHealth.failing(cronHealth.parseJobs(r.output));
+    } catch (_) {
+      continue; // not running after all, or mid-restart: next round
+    }
+    const prev = cronState.get(agent.id);
+    const keys = new Set(fail.map(j => j.key));
+    // A job is news once per failing spell: alerted keys that recovered drop
+    // out, so failing again later alerts again.
+    const alerted = new Set([...(prev ? prev.alerted : keys)].filter(k => keys.has(k)));
+    cronState.set(agent.id, { summary: cronHealth.summarize(fail), alerted });
+    if (!prev) continue; // the first look after a panel start only learns
+    const fresh = fail.filter(j => !alerted.has(j.key));
+    if (!fresh.length) continue;
+    fresh.forEach(j => alerted.add(j.key));
+    const msg = cronHealth.notification(agent.name, fresh);
+    logEvent('agent.warning', agent.id, msg);
+    sendNotification(db, `AgentHotel: ${msg}`).catch(() => {});
+  }
+}
+
+async function collectGuestStrain() {
+  const agents = db.prepare("SELECT id, name, runtime, status FROM agents WHERE status = 'running'").all()
+    .filter(a => !pausedForBackup.has(a.id));
+  await collectPidsUsage(agents).catch(err => console.error('[Strain] Threads:', err.message));
+  await collectCronHealth(agents).catch(err => console.error('[Strain] Cron:', err.message));
+  // A removed guest must not linger in the maps.
+  const ids = new Set(db.prepare('SELECT id FROM agents').all().map(a => a.id));
+  for (const m of [pidsState, cronState]) for (const id of m.keys()) if (!ids.has(id)) m.delete(id);
+}
+
 async function runUptimeChecks() {
   const fetch = require('node-fetch');
   const agents = db.prepare(
@@ -6425,6 +6522,10 @@ listen(async () => {
   const modelErrorsRound = () => collectModelErrors().catch(err => console.error('[Models] Error:', err.message));
   setTimeout(modelErrorsRound, 60 * 1000);
   setInterval(modelErrorsRound, 5 * 60 * 1000);
+  // Threads and scheduled jobs (lib/pidsUsage.js, lib/cronHealth.js): the same
+  // pace, offset so the two rounds do not exec into every guest at once.
+  const strainRound = () => collectGuestStrain().catch(err => console.error('[Strain] Error:', err.message));
+  setTimeout(() => { strainRound(); setInterval(strainRound, 5 * 60 * 1000); }, 150 * 1000);
   // Nightly backups (lib/backups.js): due once a day at the configured hour.
   setInterval(checkBackupSchedule, 10 * 60 * 1000);
   // Uploads a restart cut off carry on (lib/backups.js, the upload queue).

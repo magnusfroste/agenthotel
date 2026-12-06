@@ -496,6 +496,25 @@ module.exports = {
   // it was talking to. The tail keeps the exec's output small on a busy agent.
   modelErrorsCommand: "grep -hE 'agent\\.conversation_loop: (\\[subagent-[0-9]+\\] )?(Non-retryable client error|API call failed after)|base_url=' /opt/data/logs/agent.log 2>/dev/null | tail -n 400",
 
+  // Its scheduled jobs, every profile's, one JSON line each (lib/cronHealth.js
+  // decides which keep failing). Read from the files rather than `hermes cron
+  // list`: the CLI follows the sticky profile (magnus's is flowwink, so it
+  // missed every job of the default one) and takes seconds to start.
+  cronJobsCommand: [
+    "python3 - <<'PY' 2>/dev/null",
+    'import json, glob',
+    'for f in ["/opt/data/cron/jobs.json"] + glob.glob("/opt/data/profiles/*/cron/jobs.json"):',
+    '    try:',
+    '        d = json.load(open(f))',
+    '    except Exception:',
+    '        continue',
+    '    jobs = d.get("jobs", []) if isinstance(d, dict) else d',
+    '    p = f.split("/")[4] if "/profiles/" in f else "default"',
+    '    for j in jobs if isinstance(jobs, list) else []:',
+    '        print(json.dumps({"profile": p, "id": j.get("id"), "name": j.get("name"), "enabled": j.get("enabled"), "state": j.get("state"), "status": j.get("last_status"), "streak": j.get("failure_streak"), "at": j.get("last_run_at"), "error": (j.get("last_error") or "")[:400]}))',
+    'PY'
+  ].join('\n'),
+
   // One server's entry in that block, indented to sit under mcp_servers:. Also
   // used on its own for the reception (lib/reception.js), which is written into
   // the block a guest already has instead of replacing it.

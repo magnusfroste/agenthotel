@@ -16,6 +16,9 @@
 //   Hermes comes out every Hermes guest has one at once. The panel shows
 //   those as one grouped row (frontend/src/lib/attention.js).
 
+const pidsUsage = require('./pidsUsage');
+const cronHealth = require('./cronHealth');
+
 // Worst first. 'busy' is a deploy or build in progress: shown so the operator
 // sees it moving, never as a fault.
 const LEVELS = { critical: 3, warning: 2, busy: 1 };
@@ -46,6 +49,8 @@ function eventTime(ts) {
 //   lastProblemAt  ms of its last problem event, or null
 //   uptimeDown     true when its domain has failed three probes in a row
 //   modelErrors    the 24-hour summary from lib/modelErrors.js
+//   pids           { current, peak, max } from lib/pidsUsage.js, or null
+//   cron           the failing-jobs summary from lib/cronHealth.js
 function assess(agent, ctx = {}) {
   const { state, reason } = healthParts(agent.health);
   const since = ctx.lastProblemAt || null;
@@ -80,6 +85,10 @@ function assess(agent, ctx = {}) {
   if (ctx.uptimeDown) {
     return { level: 'warning', text: 'Not answering at its domain', since };
   }
+  // At the cap, replies are failing now; near it, they are not yet. So the cap
+  // ranks with failed replies, "near" after them.
+  const pids = pidsUsage.assess(ctx.pids);
+  if (pids && pids.kind === 'cap') return { level: 'warning', text: pids.text, since };
   const me = ctx.modelErrors;
   if (me && me.count > 0) {
     const advice = me.last?.advice ? `: ${me.last.advice}` : '';
@@ -89,6 +98,9 @@ function assess(agent, ctx = {}) {
       since: me.last?.at || since
     };
   }
+  if (pids) return { level: 'warning', text: pids.text, since };
+  const cronText = cronHealth.attentionText(ctx.cron);
+  if (cronText) return { level: 'warning', text: cronText, since: ctx.cron.jobs[0].at || since };
   return null;
 }
 
