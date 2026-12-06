@@ -12,6 +12,7 @@ import {
 import Deployments from './Deployments'
 import { MoveOut } from './HotelTransfer'
 import ModelErrors from './ModelErrors'
+import CronFailing from './CronFailing'
 
 // Lazy-load xterm only when the Console tab is opened (it's ~200KB).
 const TerminalPanel = lazy(() => import('./TerminalPanel'))
@@ -342,6 +343,7 @@ function AgentDetail() {
       {tab === 'overview' && (
         <div>
           <ModelErrors agentId={agent.id} />
+          <CronFailing summary={agent.cronFailing} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
             {[
               ['Runtime', agent.runtime], ['Domain', agent.domain || '—'],
@@ -987,6 +989,25 @@ function AgentStats({ agentId }) {
             <div className="stat-value">↓ {formatBytes(stats.network.rx)}</div>
             <div className="stat-subtext">↑ {formatBytes(stats.network.tx)}</div>
           </div>
+          {stats.pids && stats.pids.max ? (() => {
+            // Threads and processes against PIDS_LIMIT (backend lib/pidsUsage.js).
+            // The bar follows the peak since start: that is what ran out on
+            // magnus and enzo, while the count a moment later looked harmless.
+            const top = Math.max(stats.pids.peak ?? 0, stats.pids.current)
+            const pct = Math.round(top / stats.pids.max * 1000) / 10
+            return (
+              <div className="stat-item" title="Threads and processes, against the guest's PIDS_LIMIT. At the cap, replies fail with &quot;can't start new thread&quot;.">
+                <div className="stat-label">Threads</div>
+                <div className="stat-value">{stats.pids.current}</div>
+                <div className="stat-subtext">
+                  {stats.pids.peak != null ? `peak ${stats.pids.peak} · ` : ''}cap {stats.pids.max}
+                </div>
+                <div className="progress-bar">
+                  <div className={`progress-fill ${pct >= 80 ? 'high' : pct > 50 ? 'medium' : 'low'}`} style={{ width: `${Math.min(pct, 100)}%` }} />
+                </div>
+              </div>
+            )
+          })() : null}
         </div>
       )}
     </div>
