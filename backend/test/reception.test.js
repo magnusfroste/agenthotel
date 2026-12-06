@@ -6,7 +6,8 @@ const assert = require('node:assert');
 const http = require('http');
 const fetch = require('node-fetch');
 const {
-  createReception, createUseLog, listPlaces, guestForKey, parseReply, firstLine, TOOLS
+  createReception, createUseLog, listPlaces, guestForKey, parseReply, firstLine, TOOLS,
+  houseRulesProblem, soulWithHouseRules, HOUSE_RULES_MAX, SOUL_POINTER
 } = require('../lib/reception');
 
 const PLACE_TOKEN = 'place-token-never-shown-to-a-guest';
@@ -64,7 +65,7 @@ function fakePlace({ sse = false } = {}) {
 
 const listenOn = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
-let place, placePort, receptionServer, url, open = true;
+let place, placePort, receptionServer, url, open = true, rules = null;
 const used = [];
 const agents = () => [
   { id: 'g1', name: 'magnus', runtime: 'hermes', status: 'running', created_at: '2026-01-01', config: '{}' },
@@ -84,7 +85,8 @@ before(async () => {
     targetOf: agent => ({ container: '127.0.0.1', port: agent.port }),
     fetch,
     logUse: entry => used.push(entry),
-    hotelName: () => 'hotel.example.com'
+    hotelName: () => 'hotel.example.com',
+    houseRules: () => rules
   });
   receptionServer = http.createServer(reception.handle);
   url = `http://127.0.0.1:${await listenOn(receptionServer)}/reception`;
@@ -157,6 +159,65 @@ test('the guide names the places, what they are for and how to use them', async 
   assert.strictEqual(guide.you, 'magnus');
   assert.deepStrictEqual(guide.places, [{ place: 'loby', kind: 'Lobby', about: 'A web hotel for landing pages.', address: 'https://lobby.example.com' }]);
   assert.match(guide.how.join(' '), /use_place\(place, tool, arguments\)/);
+});
+
+test('without house rules the guide has none to give', async () => {
+  rules = { text: '   ', updated: null };
+  const { parts: [guide] } = await tool('hotel_guide', {});
+  assert.ok(!('house_rules' in guide));
+  rules = null;
+  assert.ok(!('house_rules' in (await tool('hotel_guide', {})).parts[0]));
+});
+
+test('the guide gives the house rules first, read live, with when they changed', async () => {
+  rules = { text: '  Publish on Shipholm, not Pages.\n', updated: '2026-12-06T10:00:00.000Z' };
+  try {
+    const { result, parts: [guide] } = await tool('hotel_guide', {});
+    assert.ok(!result.isError);
+    assert.deepStrictEqual(Object.keys(guide).slice(0, 3), ['hotel', 'you', 'house_rules']);
+    assert.strictEqual(guide.house_rules.rules, 'Publish on Shipholm, not Pages.');
+    assert.strictEqual(guide.house_rules.updated, '2026-12-06T10:00:00.000Z');
+    assert.match(guide.house_rules.note, /win over anything older in your memory/);
+    assert.strictEqual(guide.places.length, 1);
+    // A change is seen at the next call: nothing is cached, nothing redeployed.
+    rules = { text: 'GitHub is the truth.', updated: '2026-12-07T10:00:00.000Z' };
+    assert.strictEqual((await tool('hotel_guide', {})).parts[0].house_rules.rules, 'GitHub is the truth.');
+  } finally { rules = null; }
+});
+
+test('house rules that cannot be read leave the guide working', async () => {
+  const reception = createReception({
+    enabled: () => true, keys: () => [], agents: () => [], templateOf: () => null, targetOf: () => null, fetch,
+    houseRules: () => { throw new Error('database is locked'); }
+  });
+  const reply = await reception.respond({ id: 'g1', name: 'magnus' }, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'hotel_guide', arguments: {} } });
+  const guide = JSON.parse(reply.result.content[0].text);
+  assert.ok(!('house_rules' in guide));
+  assert.deepStrictEqual(guide.places, []);
+});
+
+test('the guide and the handshake tell a guest the rules are there', () => {
+  const guideTool = TOOLS.find(t => t.name === 'hotel_guide');
+  assert.match(guideTool.description, /house rules/);
+  assert.match(require('../lib/reception').INSTRUCTIONS, /house rules/);
+});
+
+test('house rules are checked for size only', () => {
+  assert.strictEqual(houseRulesProblem(undefined), null);
+  assert.strictEqual(houseRulesProblem(''), null);
+  assert.strictEqual(houseRulesProblem('Publish on Shipholm.'), null);
+  assert.strictEqual(houseRulesProblem('x'.repeat(HOUSE_RULES_MAX) + '\n\n'), null);
+  assert.match(houseRulesProblem('x'.repeat(HOUSE_RULES_MAX + 1)), /at most 8000/);
+  assert.match(houseRulesProblem(42), /text/);
+});
+
+test('SOUL.md points to the house rules only when there is something to point to', () => {
+  assert.strictEqual(soulWithHouseRules('  You are Enzo.  ', false), 'You are Enzo.');
+  assert.strictEqual(soulWithHouseRules('', false), '');
+  assert.strictEqual(soulWithHouseRules(undefined, true), SOUL_POINTER);
+  assert.strictEqual(soulWithHouseRules('You are Enzo.', true), `You are Enzo.\n\n${SOUL_POINTER}`);
+  assert.match(SOUL_POINTER, /hotel_guide/);
+  assert.match(SOUL_POINTER, /win over older notes in your memory and skills/);
 });
 
 test('a place answers for itself: its own instructions and its own tools, read live', async () => {

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { authFetch } from '../lib/auth'
 import { Shield, Save, RotateCcw, CheckCircle, AlertCircle, Bell, Send, ConciergeBell, Globe } from 'lucide-react'
 import SettingCard from './SettingCard'
-import { allZones, browserZone, isZone, setZone, zoneOffset } from '../lib/time'
+import { allZones, browserZone, isZone, setZone, zoneOffset, formatDateTime } from '../lib/time'
 
 // Each card saves only its own keys. One form for everything meant that a
 // changed Telegram chat id re-sent the panel domain too — and the backend, seeing
@@ -23,7 +23,7 @@ const SECTIONS = [
   },
   {
     id: 'reception', title: 'Reception', icon: ConciergeBell, color: '#0ea5e9',
-    keys: ['reception_enabled'],
+    keys: ['reception_enabled', 'house_rules'],
   },
   {
     id: 'notifications', title: 'Notifications', icon: Bell, color: '#8b5cf6',
@@ -75,6 +75,15 @@ function Settings() {
       })
       if (!res.ok) throw new Error('Failed to save settings')
       setOriginalSettings(prev => ({ ...prev, ...body }))
+      // The panel stamps when the house rules changed; show its stamp.
+      if ('house_rules' in body) {
+        try {
+          const fresh = await (await authFetch('/api/settings')).json()
+          const stamp = { house_rules_updated: fresh.house_rules_updated }
+          setSettings(prev => ({ ...prev, ...stamp }))
+          setOriginalSettings(prev => ({ ...prev, ...stamp }))
+        } catch (e) { /* the save itself went through */ }
+      }
       showMessage('success', `${section.title} saved`)
     } catch (err) {
       showMessage('error', 'Error: ' + err.message)
@@ -216,6 +225,16 @@ function Settings() {
           </label>
           <div style={helpTextStyle}>
             Every Hermes guest gets one MCP server, <code>hotel</code>, at its next deploy. Through it the guest sees the places this hotel runs (a template that declares itself a place, such as Lobby) and uses them without holding their tokens: the reception keeps those and makes the call. Each use is noted in Recent Activity: who, where and which tool, never what was sent. Off closes it for everyone at once, and a guest loses the entry at its next redeploy.
+          </div>
+        </div>
+        <div style={formGroupStyle}>
+          <label style={labelStyle} htmlFor="house_rules">House rules</label>
+          <textarea id="house_rules" name="house_rules" value={settings.house_rules ?? ''} onChange={handleChange} rows={10} maxLength={8000}
+            placeholder={'What every guest here should do the same way, for example:\n- Every app has its own repository on GitHub, and GitHub is the truth: nothing lives only on your volume.\n- Publish websites and apps on Shipholm (push to main), not on Pages.\n- Educational apps go into the catalogue at skolappar.org.'}
+            style={{ ...inputStyle, fontFamily: 'inherit', resize: 'vertical', lineHeight: 1.5 }} />
+          <div style={helpTextStyle}>
+            Guests read these through <code>hotel_guide</code>, live: a change reaches every guest the next time it asks, with no redeploy. While there are rules, a guest's next deploy adds one line to its SOUL.md telling it to read them before it publishes, pushes or creates a repository, and that they win over older notes in its memory and skills. {(settings.house_rules || '').length}/8000 characters.
+            {settings.house_rules_updated && <> Last changed {formatDateTime(settings.house_rules_updated)}.</>}
           </div>
         </div>
       </>)}

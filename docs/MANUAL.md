@@ -231,6 +231,28 @@ What to know as the operator:
   the panel's backend. It is not reachable from the internet and is separate
   from the panel's API.
 
+#### House rules
+
+Some rules hold for every guest: where websites are published, that every app
+has its own repository on GitHub, where educational apps are registered. Write
+them once under **Settings → Reception → House rules** instead of in each
+guest's SOUL, memory and skills.
+
+- **Guests read them live.** `hotel_guide` returns the rules at the top of its
+  answer, with when they last changed. A change reaches every guest the next
+  time it asks. No redeploy is needed.
+- **Each guest is told to ask.** While there are rules, a Hermes guest's next
+  deploy adds one line to the panel's part of its SOUL.md. The line tells the
+  guest to read the rules before it publishes, deploys, pushes or creates a
+  repository, and that they win over older notes in its memory and skills.
+  Hermes does not show an MCP server's own instructions, so SOUL.md is where
+  the line goes. Redeploy a guest once to give it the line.
+- **Keep them short.** The limit is 8000 characters. Write what every guest
+  must do the same way. What only one guest does belongs in that guest's SOUL.
+- **Activity** notes each change, with its length.
+- The rules go only to guests that have the reception. With the reception off,
+  no guest gets them, and the SOUL line is left out at the next deploy.
+
 A template becomes a place by saying so in its `meta.yaml`:
 
 ```yaml

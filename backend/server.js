@@ -500,6 +500,7 @@ app.get('/api/settings', requireAuth, (req, res) => {
   if (!settings.rate_limit_enabled) settings.rate_limit_enabled = 'true';
   // Open unless the operator closes it (lib/reception.js).
   if (!settings.reception_enabled) settings.reception_enabled = 'true';
+  if (!settings.house_rules) settings.house_rules = '';
   // Generous, because the dashboard polls: stats every 5s per open agent tab,
   // uptime and the fleet list on top. This is a runaway-script ceiling, not the
   // brute-force defence — that one is on the login route and is much stricter.
@@ -523,6 +524,12 @@ app.put('/api/settings', requireAuth, async (req, res) => {
     if (badPanelDomain) return res.status(400).json({ error: badPanelDomain });
     const badZone = timeZoneProblem(req.body?.timezone);
     if (badZone) return res.status(400).json({ error: badZone });
+    const badRules = receptionLib.houseRulesProblem(req.body?.house_rules);
+    if (badRules) return res.status(400).json({ error: badRules });
+    // When the rules last changed is the panel's to say: guests are shown it,
+    // so it must be the day the text changed, not whatever a client sent.
+    if (req.body && 'house_rules_updated' in req.body) delete req.body.house_rules_updated;
+    const rulesBefore = (getSetting('house_rules') || '').trim();
     if (req.body && guestDomain.SETTING_KEY in req.body) {
       const badGuestDomain = guestDomain.guestDomainProblem(req.body[guestDomain.SETTING_KEY]);
       if (badGuestDomain) return res.status(400).json({ error: badGuestDomain });
@@ -564,6 +571,16 @@ app.put('/api/settings', requireAuth, async (req, res) => {
         db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(value, key);
       } else {
         db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, value);
+      }
+    }
+
+    if (req.body && 'house_rules' in req.body) {
+      const rulesNow = String(req.body.house_rules || '').trim();
+      if (rulesNow !== rulesBefore) {
+        putSetting('house_rules_updated', new Date().toISOString());
+        logEvent('settings.house_rules', null, rulesNow
+          ? `House rules ${rulesBefore ? 'changed' : 'written'} (${rulesNow.length} characters): guests read them at their next hotel_guide`
+          : 'House rules removed');
       }
     }
 
@@ -1773,8 +1790,15 @@ const reception = receptionLib.createReception({
   templateOf: id => { try { return getTemplate(id, runtimes); } catch (e) { return null; } },
   targetOf: receptionTarget,
   logUse: receptionUses.add,
-  hotelName: () => getSetting('panel_domain') || 'AgentHotel'
+  hotelName: () => getSetting('panel_domain') || 'AgentHotel',
+  houseRules
 });
+
+// The operator's house rules, as guests get them, or null when there are none.
+function houseRules() {
+  const text = (getSetting('house_rules') || '').trim();
+  return text ? { text, updated: getSetting('house_rules_updated') || null } : null;
+}
 
 // What a guest's runtime writes into its MCP settings: the reception, with this
 // guest's key. With the reception closed, an instruction to take the entry back
@@ -2958,7 +2982,6 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
   // Who the agent is. SOUL.md is injected into every session, so this is where
   // "you are the caretaker of this hotel" belongs — the tools an agent was given
   // say what it may do, not what it is for.
-  const hermesSoul = runtime === 'hermes' ? String(config.HERMES_SOUL || '').trim() : '';
   // The browser workspace on 9120, when this guest has it. routeLayout above
   // and this block come from one decision, so the route never points at a
   // listener that was not turned on.
@@ -2968,11 +2991,19 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
   // The reception: the hotel's own MCP server, with this guest's room key.
   // Written into the mcp_servers block the guest has, beside whatever is there.
   const hermesHotel = runtime === 'hermes' ? receptionEntryFor(id, plugin) : null;
+  // Who the agent is: the operator's text for this guest and, when it has the
+  // reception and the hotel has house rules, one line saying to read them.
+  // Hermes does not show an MCP server's own instructions; SOUL.md it does.
+  const hermesSoul = runtime === 'hermes'
+    ? receptionLib.soulWithHouseRules(config.HERMES_SOUL, !!(hermesHotel && hermesHotel.entry && houseRules()))
+    : '';
   // Awaited, and each throws on a non-zero exit. Fire-and-forget with a
   // .catch that only logged meant a deploy reported "running" while the
   // agent had no model block, no MCP servers or no identity — visible only to
   // whoever read the backend log (found in review, 2026-09-19).
-  if (hermesSoul) await patchHermesSoul(container, hermesSoul);
+  // Also with nothing to write: a guest whose operator text was cleared, or
+  // whose house-rules line no longer applies, loses the panel's block.
+  if (runtime === 'hermes') await patchHermesSoul(container, hermesSoul);
   if (hermesModelBlock || hermesTerminalCwd || hermesMcpBlock || hermesWebapp || hermesHotel) {
     await patchHermesConfig(container, hermesModelBlock, hermesTerminalCwd, hermesMcpBlock, hermesWebapp, hermesHotel);
   }
@@ -3011,13 +3042,18 @@ import base64, os, re
 soul = base64.b64decode('${b64}').decode()
 path = '/opt/data/SOUL.md'
 text = open(path).read() if os.path.exists(path) else ''
-block = '<!-- agenthotel:start -->\\n' + soul.strip() + '\\n<!-- agenthotel:end -->'
 pattern = re.compile(r'<!-- agenthotel:start -->.*?<!-- agenthotel:end -->', re.S)
-text = pattern.sub(block, text) if pattern.search(text) else (text.rstrip() + '\\n\\n' + block + '\\n')
+if soul.strip():
+    block = '<!-- agenthotel:start -->\\n' + soul.strip() + '\\n<!-- agenthotel:end -->'
+    text = pattern.sub(block, text) if pattern.search(text) else (text.rstrip() + '\\n\\n' + block + '\\n')
+elif pattern.search(text):
+    text = pattern.sub('', text).rstrip() + '\\n'
+else:
+    raise SystemExit(0)
 open(path, 'w').write(text)
 `;
   await execAndWait(container, ['python3', '-c', script], 'SOUL.md patch');
-  console.log('[Hermes] SOUL.md updated');
+  console.log(soul ? '[Hermes] SOUL.md updated' : '[Hermes] SOUL.md checked: no panel text');
 }
 
 async function patchHermesConfig(container, modelBlock, terminalCwd, mcpBlock, webappBlock, hotel) {
