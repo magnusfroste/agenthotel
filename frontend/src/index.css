@@ -2139,13 +2139,29 @@ input[type="checkbox"] {
 .chat-send:disabled { opacity: 0.35; cursor: default; }
 .chat-stop { background: var(--text-secondary); }
 
-.chat-pane-empty { align-items: center; justify-content: center; border-style: dashed; background: transparent; }
+/* `safe center`: a picker taller than the pane starts at the top instead of
+   being cut off at both ends. The list scrolls inside the picker. */
+.chat-pane-empty { align-items: center; justify-content: safe center; border-style: dashed; background: transparent; }
 
-.chat-picker { width: 100%; max-width: 360px; padding: 1.25rem; }
-.chat-picker-title { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; margin-bottom: 0.8rem; color: var(--text-secondary); }
+.chat-picker { width: 100%; max-width: 360px; max-height: 100%; min-height: 0; padding: 1.25rem; display: flex; flex-direction: column; }
+.chat-picker-title { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; margin-bottom: 0.8rem; color: var(--text-secondary); flex-shrink: 0; }
 .chat-picker-empty { font-size: 0.85rem; color: var(--text-tertiary); }
 .chat-picker-empty a { color: var(--accent-blue); }
-.chat-picker-list { display: flex; flex-direction: column; gap: 0.35rem; }
+.chat-picker-filter {
+  flex-shrink: 0;
+  width: 100%;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.chat-picker-filter:focus { outline: none; border-color: var(--accent-blue); }
+.chat-picker-list { display: flex; flex-direction: column; gap: 0.35rem; min-height: 0; overflow-y: auto; padding-right: 0.2rem; }
+.chat-picker-agent { flex-shrink: 0; }
 
 .chat-picker-agent {
   display: flex;
