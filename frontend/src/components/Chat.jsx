@@ -89,7 +89,19 @@ function Entry({ entry }) {
   }
 }
 
+// With a hotel full of guests the list is taller than a pane, above all a
+// quarter of the screen in the four-pane layout: it scrolls inside the pane,
+// running guests come first, and a filter appears once there are enough to
+// need one.
+const PICKER_FILTER_FROM = 7
+
 function AgentPicker({ agents, taken, onPick }) {
+  const [filter, setFilter] = useState('')
+  const needle = filter.trim().toLowerCase()
+  const shown = agents
+    .filter(a => !needle || a.name.toLowerCase().includes(needle) || String(a.runtime || '').toLowerCase().includes(needle))
+    .sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1))
+  const firstRunning = shown.find(a => a.status === 'running')
   return (
     <div className="chat-picker">
       <div className="chat-picker-title"><Bot size={18} /> Pick an agent</div>
@@ -98,8 +110,13 @@ function AgentPicker({ agents, taken, onPick }) {
           None of your agents can chat here yet — Hermes and OpenClaw can. <Link to="/templates">Check one in</Link>
         </div>
       )}
+      {agents.length >= PICKER_FILTER_FROM && (
+        <input type="search" className="chat-picker-filter" placeholder={`Filter ${agents.length} agents…`} value={filter}
+          onChange={e => setFilter(e.target.value)} aria-label="Filter agents"
+          onKeyDown={e => { if (e.key === 'Enter' && firstRunning) onPick(firstRunning.id) }} />
+      )}
       <div className="chat-picker-list">
-        {agents.map(agent => (
+        {shown.map(agent => (
           <button key={agent.id} type="button" className="chat-picker-agent" onClick={() => onPick(agent.id)}
             disabled={agent.status !== 'running'}>
             <span className={`chat-dot chat-dot-${agent.status === 'running' ? 'ok' : 'off'}`} />
@@ -108,6 +125,7 @@ function AgentPicker({ agents, taken, onPick }) {
             {taken.includes(agent.id) && <span className="chat-picker-open">open</span>}
           </button>
         ))}
+        {agents.length > 0 && shown.length === 0 && <div className="chat-picker-empty">No agent matches “{filter}”.</div>}
       </div>
     </div>
   )
