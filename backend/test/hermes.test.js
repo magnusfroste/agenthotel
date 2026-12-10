@@ -305,3 +305,28 @@ test('A2A inside the hotel only adds nothing to the environment', () => {
   assert.strictEqual(env.A2A_PUBLIC_URL, undefined);
   assert.strictEqual(env.A2A_RATE_LIMIT, undefined);
 });
+
+test('the screen is off unless asked for, and off is said out loud only when chosen', () => {
+  assert.strictEqual(hermes.screenOn({}), false);
+  assert.strictEqual(hermes.screenOn({ HERMES_SCREEN: 'off' }), false);
+  assert.strictEqual(hermes.screenOn({ HERMES_SCREEN: 'on' }), true);
+  assert.strictEqual(hermes.generateDesktopBlock({}), null);
+  assert.strictEqual(hermes.generateDesktopBlock({ HERMES_SCREEN: 'off' }), 'bot_desktop:\n  auto_start: false\n');
+  assert.strictEqual(hermes.generateDesktopBlock({ HERMES_SCREEN: 'on' }), 'bot_desktop:\n  auto_start: true\n  idle_stop_minutes: 15\n');
+});
+
+test('the screen install adds the packages once and cua-driver as the hermes user', () => {
+  const cmd = hermes.screenInstallCommand();
+  assert.match(cmd, /if ! command -v Xvnc/);
+  assert.match(cmd, /apt-get install -y -qq --no-install-recommends tigervnc-standalone-server .*xfwm4 .*fonts-dejavu-core/);
+  assert.match(cmd, /rm -rf \/var\/lib\/apt\/lists/);
+  assert.match(cmd, /su -s \/bin\/sh hermes -c .*computer-use install/);
+  assert.ok(!/sudo/.test(cmd), 'runs as root through docker exec, not through sudo');
+});
+
+test('HERMES_SCREEN is a panel setting, not something the container is given', () => {
+  assert.ok(!('HERMES_SCREEN' in envOf({ HERMES_SCREEN: 'on' })));
+  const field = hermes.configFields.find(f => f.key === 'HERMES_SCREEN');
+  assert.deepStrictEqual(field.options, ['off', 'on']);
+  assert.strictEqual(field.default, 'off');
+});

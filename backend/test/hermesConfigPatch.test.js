@@ -15,11 +15,11 @@ for (const p of ['python3', 'python']) {
   try { execFileSync(p, ['--version'], { stdio: 'ignore' }); python = p; break; } catch (e) { /* next */ }
 }
 
-function patch(text, modelBlock, mcpBlock = null, cwd = '', webapp = null, hotel = null) {
+function patch(text, modelBlock, mcpBlock = null, cwd = '', webapp = null, hotel = null, desktop = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-'));
   const file = path.join(dir, 'config.yaml');
   fs.writeFileSync(file, text);
-  execFileSync(python, ['-c', buildPatchScript(modelBlock, mcpBlock, cwd, webapp, hotel), file]);
+  execFileSync(python, ['-c', buildPatchScript(modelBlock, mcpBlock, cwd, webapp, hotel, desktop), file]);
   return fs.readFileSync(file, 'utf8');
 }
 
@@ -194,4 +194,18 @@ test('a servers block written on one line is left alone rather than guessed at',
 test('a name that is not a plain word is never written into the script', () => {
   const script = buildPatchScript(null, null, '', null, { name: 'x"; import os #', mark: RECEPTION, entry: 'x' });
   assert.ok(!script.includes('import os #'));
+});
+
+test('the screen block replaces the bot_desktop section hermes wrote and leaves the rest', { skip: !python && 'no python3' }, () => {
+  const before = 'bot_desktop:\n  geometry: 1440x900\n  # opt-in\n  auto_start: false\n  idle_stop_minutes: 30\nterminal:\n  timeout: 180\n';
+  const out = patch(before, null, null, '', null, null, 'bot_desktop:\n  auto_start: true\n  idle_stop_minutes: 15\n');
+  const parsed = yaml.load(out);
+  assert.deepStrictEqual(parsed.bot_desktop, { auto_start: true, idle_stop_minutes: 15 });
+  assert.deepStrictEqual(parsed.terminal, { timeout: 180 });
+  assert.strictEqual((out.match(/^bot_desktop:/mg) || []).length, 1);
+});
+
+test('without a screen block the bot_desktop section is left as it is', { skip: !python && 'no python3' }, () => {
+  const out = patch('bot_desktop:\n  geometry: 1920x1080\n', null);
+  assert.deepStrictEqual(yaml.load(out).bot_desktop, { geometry: '1920x1080' });
 });
