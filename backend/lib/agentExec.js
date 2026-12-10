@@ -54,4 +54,31 @@ async function execInAgent(docker, agentId, command, { timeoutMs = 60000, user =
   };
 }
 
-module.exports = { execInAgent };
+// Wait for an exec to finish, but never for ever. These were fire-and-forget
+// until they were awaited so their failures would show — and an awaited exec
+// with no deadline does not fail, it hangs, holding the deploy queue behind it.
+// A timeout is a failure to confirm rather than a failure to apply, so it warns
+// and lets the deploy finish; a non-zero exit is still an error.
+//
+// Its output is not kept, but it is read and dropped: a stream nobody reads
+// stays paused and never ends, and the wait ran out its whole timeout on a
+// step that had long finished (the screen install waited 10 minutes, the
+// SOUL.md patch its 30 seconds; found 2026-12-10).
+async function execAndWait(container, cmd, what, timeoutMs = 30000, log = console) {
+  const exec = await container.exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
+  const stream = await exec.start();
+  const timedOut = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(true), timeoutMs);
+    stream.on('end', () => { clearTimeout(timer); resolve(false); });
+    stream.on('error', err => { clearTimeout(timer); reject(err); });
+    stream.resume();
+  });
+  if (timedOut) {
+    log.warn(`[Hermes] ${what} did not finish within ${timeoutMs / 1000}s — continuing without confirming it`);
+    return;
+  }
+  const { ExitCode } = await exec.inspect();
+  if (ExitCode !== 0) throw new Error(`${what} exited with ${ExitCode}`);
+}
+
+module.exports = { execInAgent, execAndWait };
