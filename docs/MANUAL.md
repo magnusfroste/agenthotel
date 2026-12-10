@@ -262,6 +262,27 @@ place:
   tokenEnv: LOBBY_API_TOKEN  # the config key that holds the token
 ```
 
+### Giving a Hermes agent a screen
+
+Hermes 1.0 can give an agent its own desktop ("Bot Desktop"): a small Linux
+desktop inside the guest where the agent drives a visible browser and other
+programs with `computer_use`. You watch it in the agent's web app under
+**Screen**, take over for a login, 2FA or a CAPTCHA, and hand it back.
+
+- **Off by default.** Set **Screen (Bot Desktop)** to `on` in the agent's
+  Environment tab and redeploy. The deploy then installs the desktop packages
+  (about 20 MB, a minute or so) and Hermes's `cua-driver`. With it off nothing
+  is installed and no screen can start, so it costs nothing.
+- **It runs only when used.** The screen starts when the agent first needs
+  it and stops after 15 minutes without use.
+- **Give the agent memory.** An idle desktop holds about 220 MB, with a
+  browser open it passes 1 GB, and Hermes refuses to start it with less than
+  1.5 GB free in the container. 4 GB is a good limit for an agent with a screen.
+- **Hermes's own Install button does not work here.** It runs `sudo apt-get`
+  as the hermes user, which has no sudo, and a package installed in a container
+  would be gone at the next redeploy. Use the setting instead.
+- Hermes marks its Linux support for `computer_use` as alpha.
+
 ### Handing an agent an external MCP tool
 
 Agents given a remote MCP endpoint will often write their own client for it from

@@ -23,7 +23,7 @@
 // entry out, which is done only when its body holds `mark` (the reception's
 // address), so a server someone else gave that name is not removed by mistake.
 
-function buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel) {
+function buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel, desktopBlock) {
   // Goes into the script as it is, so it is held to what a server name can be.
   const hotelName = hotel && /^[A-Za-z0-9_-]+$/.test(hotel.name || '') ? hotel.name : '';
   const hotelB64 = Buffer.from((hotel && hotel.entry) || '').toString('base64');
@@ -32,12 +32,14 @@ function buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel)
   const mcpB64 = Buffer.from(mcpBlock || '').toString('base64');
   const cwdB64 = Buffer.from(terminalCwd || '').toString('base64');
   const webappB64 = Buffer.from(webappBlock || '').toString('base64');
+  const desktopB64 = Buffer.from(desktopBlock || '').toString('base64');
   return `
 import base64, sys
 path = sys.argv[1] if len(sys.argv) > 1 else '/opt/data/config.yaml'
 mb = base64.b64decode('${b64}').decode()
 mcp = base64.b64decode('${mcpB64}').decode()
 webapp = base64.b64decode('${webappB64}').decode()
+desktop = base64.b64decode('${desktopB64}').decode()
 with open(path) as f: lines = f.readlines()
 
 def inside(line):
@@ -68,7 +70,7 @@ def block_end(lines, i):
 # the panel knows nothing about and could not put back.
 # The same goes for the model: a patch that brings no model block (none does
 # today, a deploy always has one) must not leave the guest without a model.
-drop = (['model:', 'custom_providers:'] if mb else []) + (['mcp_servers:'] if mcp else []) + (['webapp:'] if webapp else [])
+drop = (['model:', 'custom_providers:'] if mb else []) + (['mcp_servers:'] if mcp else []) + (['webapp:'] if webapp else []) + (['bot_desktop:'] if desktop else [])
 out, i = [], 0
 while i < len(lines):
     if any(lines[i].startswith(d) for d in drop):
@@ -78,6 +80,7 @@ while i < len(lines):
 out = mb.splitlines(True) + out if mb else out
 out = mcp.splitlines(True) + out if mcp else out
 out = webapp.splitlines(True) + out if webapp else out
+out = desktop.splitlines(True) + out if desktop else out
 
 # The reception's entry, into the block as it now stands.
 hotel_name = '${hotelName}'

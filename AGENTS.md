@@ -111,6 +111,10 @@ A docker-app template has the same tools as a git-app one: `envFile` with `${DOM
 
 Parsed meta.yaml is cached per file and invalidated on mtime, so editing a template on the host shows up without restarting the backend. A malformed meta.yaml logs `[Templates] Failed to parse …` and falls back to plugin metadata — one broken file never takes the library down.
 
+## The Hermes screen (Bot Desktop)
+
+`HERMES_SCREEN` (`off` by default, `on`) in `plugins/hermes.js`, 2026-12-10, for Hermes 1.0. The desktop packages are deliberately not in `templates/hermes/Dockerfile`: a guest with the screen off then has none, so off really is off, and no other guest's image changes. With it on, `deployAgent` runs `plugin.screenInstallCommand()` as root through `docker exec` before the config patch. The command installs the apt packages when `Xvnc` is missing, which happens at every recreate, and installs `cua-driver` as the hermes user when `hermes computer-use status` says it is missing; it lands on the volume. It runs with a 10-minute timeout. A failure logs `agent.warning` and the deploy goes on. `generateDesktopBlock` writes `bot_desktop: {auto_start: true, idle_stop_minutes: 15}` for on, `{auto_start: false}` for an explicit off, and nothing when unset (`buildPatchScript`'s sixth argument replaces the `bot_desktop:` section). The in-app Install button cannot work here: the hermes user has no sudo.
+
 ## The Reception
 
 `backend/lib/reception.js` (2026-11-12). A guest used to learn about the hotel's other guests one hand-edit at a time: an address, a token and an MCP entry per place, per agent. Wiring one agent to Lobby took an evening, because a guest cannot reach a hotel hostname on the server's own address, the tool list is read once at gateway start, and the token ended up in a file the agent reads. The reception is one MCP server every guest is given at check-in. It knows which guests are places and holds their tokens.

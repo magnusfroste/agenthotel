@@ -175,6 +175,16 @@ function configProvider(config) {
 // HERMES_WEBAPP at all and is left as it is: turning it on moves what its address
 // shows, which should be its operator's choice.
 const WEBAPP_PORT = 9120;
+
+// What Hermes's Bot Desktop needs (its own install hint, Debian names).
+const SCREEN_PACKAGES = ['tigervnc-standalone-server', 'xfce4-panel', 'xfwm4', 'xfdesktop4', 'xfce4-settings',
+  'xfce4-terminal', 'dbus-x11', 'x11-xserver-utils', 'x11-utils', 'x11-xkb-utils', 'xauth', 'fonts-dejavu-core'];
+// Hermes's default is 30. Shorter here: an idle desktop holds about 220 MB and
+// an abandoned browser in it far more, on a machine shared by every guest.
+const SCREEN_IDLE_MINUTES = 15;
+function screenOn(config) {
+  return String((config && config.HERMES_SCREEN) || '') === 'on';
+}
 const ADMIN_PREFIX = '/admin';
 
 function realDomain(domain) {
@@ -288,6 +298,8 @@ module.exports = {
       description: 'true: the workspace at the domain and the dashboard at /admin, one login for both. false: the dashboard at the domain. Takes effect on redeploy' },
     { key: 'HERMES_A2A_PUBLIC', label: 'A2A reachable from the internet', type: 'select', options: ['false', 'true'], default: 'false',
       description: 'true: agents outside the hotel call this one at https://<domain>/a2a. Needs A2A_PORT and A2A_PEER_TOKENS (name:token per caller); only those tokens get in, 20 calls a minute each. Guests in the hotel reach it without this. Takes effect on redeploy' },
+    { key: 'HERMES_SCREEN', label: 'Screen (Bot Desktop)', type: 'select', options: ['off', 'on'], default: 'off',
+      description: 'on: the agent gets its own desktop with a visible browser, which you watch and take over in the web app (logins, 2FA, CAPTCHAs). The deploy installs the desktop packages and cua-driver, the screen starts when the agent needs it and stops after 15 idle minutes. Idle it holds about 220 MB, with a browser over 1 GB: give the agent 4 GB of memory. off: nothing is installed and no screen can start. Takes effect on redeploy' },
     { key: 'HERMES_SOUL', label: 'Who this agent is', type: 'textarea', required: false,
       placeholder: 'You are the caretaker of this hotel. You look after the shared data store…',
       description: "Appended to the agent's SOUL.md, which hermes injects into every session. The stock instructions are kept" },
@@ -428,7 +440,7 @@ module.exports = {
       if (!config.A2A_HOST) env.push('A2A_HOST=0.0.0.0');
       if (!config.A2A_RATE_LIMIT) env.push('A2A_RATE_LIMIT=20');
     }
-    require('../lib/envPassthrough').appendUnknownEnv(env, config, [...keys, 'HERMES_MODEL', 'HERMES_TUI_PROVIDER', 'HERMES_WEBAPP', 'HERMES_A2A_PUBLIC',
+    require('../lib/envPassthrough').appendUnknownEnv(env, config, [...keys, 'HERMES_MODEL', 'HERMES_TUI_PROVIDER', 'HERMES_WEBAPP', 'HERMES_A2A_PUBLIC', 'HERMES_SCREEN',
       'HERMES_DASHBOARD_BASIC_AUTH_USERNAME', 'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD',
       'HERMES_DASHBOARD_BASIC_AUTH_SECRET', 'HERMES_DASHBOARD_PASSWORD']);
     return env;
@@ -446,6 +458,39 @@ module.exports = {
     }
     if (webapp) layout.mounts.push({ prefix: ADMIN_PREFIX, port, assetsFromReferer: true });
     return layout;
+  },
+
+  // The screen (Hermes 1.0 "Bot Desktop"): a headless Xfce desktop per profile
+  // that computer_use and a headed browser act on, watched and taken over from
+  // the web app. Its packages are not in the image: a guest with the screen off
+  // has none, so off costs nothing and no screen can start. With it on, the
+  // deploy installs them into the container (screenInstallCommand) and this
+  // block lets the screen start by itself and stop again when unused. Null for
+  // a guest that never chose leaves its file alone.
+  generateDesktopBlock(config) {
+    if (screenOn(config)) return `bot_desktop:\n  auto_start: true\n  idle_stop_minutes: ${SCREEN_IDLE_MINUTES}\n`;
+    return String(config.HERMES_SCREEN) === 'off' ? 'bot_desktop:\n  auto_start: false\n' : null;
+  },
+
+  screenOn(config) { return screenOn(config); },
+
+  // Run as root in the guest at deploy. Hermes's own Install button runs
+  // apt-get with sudo as the hermes user, who has no sudo here, and a package
+  // installed in a container is gone at the next redeploy anyway: the panel
+  // installs them at every deploy instead. Skipped when Xvnc is already there
+  // (a restart, not a recreate). cua-driver goes in as the hermes user into its
+  // home on the volume, so it survives redeploys and is only fetched once.
+  screenInstallCommand() {
+    return [
+      'set -e',
+      'if ! command -v Xvnc >/dev/null 2>&1; then',
+      '  export DEBIAN_FRONTEND=noninteractive',
+      '  apt-get update -qq',
+      `  apt-get install -y -qq --no-install-recommends ${SCREEN_PACKAGES.join(' ')} >/dev/null`,
+      '  rm -rf /var/lib/apt/lists/*',
+      'fi',
+      `su -s /bin/sh hermes -c 'cd /opt/data && (hermes -p default computer-use status 2>/dev/null | grep -q "not installed") && hermes -p default computer-use install || true'`
+    ].join('\n');
   },
 
   // The webapp: block for /opt/data/config.yaml. Upstream has no environment

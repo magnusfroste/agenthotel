@@ -3004,8 +3004,21 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
   // Also with nothing to write: a guest whose operator text was cleared, or
   // whose house-rules line no longer applies, loses the panel's block.
   if (runtime === 'hermes') await patchHermesSoul(container, hermesSoul);
-  if (hermesModelBlock || hermesTerminalCwd || hermesMcpBlock || hermesWebapp || hermesHotel) {
-    await patchHermesConfig(container, hermesModelBlock, hermesTerminalCwd, hermesMcpBlock, hermesWebapp, hermesHotel);
+  // The screen: its packages and cua-driver, installed before the config that
+  // lets it start (plugins/hermes.js says why the panel installs them). A failed
+  // install is reported, not fatal: the agent works without its screen.
+  const hermesDesktop = runtime === 'hermes' && plugin.generateDesktopBlock ? plugin.generateDesktopBlock(config) : null;
+  if (runtime === 'hermes' && plugin.screenOn && plugin.screenOn(config)) {
+    try {
+      await execAndWait(container, ['sh', '-c', plugin.screenInstallCommand()], 'screen install', 10 * 60 * 1000);
+      console.log('[Hermes] screen packages and cua-driver in place');
+    } catch (err) {
+      console.warn(`[Hermes] screen install failed: ${err.message}`);
+      logEvent('agent.warning', id, `The screen could not be installed (${err.message}); the agent runs without it. Redeploy to try again`);
+    }
+  }
+  if (hermesModelBlock || hermesTerminalCwd || hermesMcpBlock || hermesWebapp || hermesHotel || hermesDesktop) {
+    await patchHermesConfig(container, hermesModelBlock, hermesTerminalCwd, hermesMcpBlock, hermesWebapp, hermesHotel, hermesDesktop);
   }
 }
 
@@ -3056,11 +3069,11 @@ open(path, 'w').write(text)
   console.log(soul ? '[Hermes] SOUL.md updated' : '[Hermes] SOUL.md checked: no panel text');
 }
 
-async function patchHermesConfig(container, modelBlock, terminalCwd, mcpBlock, webappBlock, hotel) {
+async function patchHermesConfig(container, modelBlock, terminalCwd, mcpBlock, webappBlock, hotel, desktopBlock) {
   // Wait for the s6 init scripts to finish writing the baked config.
   await new Promise(r => setTimeout(r, 5000));
   const { buildPatchScript, gatewayRestartCommand } = require('./lib/hermesConfigPatch');
-  await execAndWait(container, ['python3', '-c', buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel)], 'config.yaml patch');
+  await execAndWait(container, ['python3', '-c', buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel, desktopBlock)], 'config.yaml patch');
   const killExec = await container.exec({ Cmd: ['sh', '-c', gatewayRestartCommand()], AttachStdout: true, AttachStderr: true });
   const rs = await killExec.start({ Detach: true });
   rs.destroy();
