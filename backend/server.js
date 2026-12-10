@@ -21,7 +21,7 @@ const { pipeline } = require('stream/promises');
 // still moves past a dead one quickly.
 require('net').setDefaultAutoSelectFamilyAttemptTimeout(1000);
 const { injectProviderEnv } = require('./lib/providerEnv');
-const { execInAgent } = require('./lib/agentExec');
+const { execInAgent, execAndWait } = require('./lib/agentExec');
 const { containerNameFor } = require('./lib/containerFor');
 const { demuxDockerBuffer } = require('./lib/demux');
 const { openExportZip } = require('./lib/exportZip');
@@ -3026,27 +3026,6 @@ async function deployAgent(id, name, runtime, domain, image, port, config, plugi
 // replaces only what the panel put there. The stock instructions above it are
 // Nous's own and worth keeping — they are about how to answer, not about who
 // this particular agent is.
-// Wait for an exec to finish, but never for ever. These were fire-and-forget
-// until they were awaited so their failures would show — and an awaited exec
-// with no deadline does not fail, it hangs, holding the deploy queue behind it.
-// A timeout is a failure to confirm rather than a failure to apply, so it warns
-// and lets the deploy finish; a non-zero exit is still an error.
-async function execAndWait(container, cmd, what, timeoutMs = 30000) {
-  const exec = await container.exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
-  const stream = await exec.start();
-  const timedOut = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(true), timeoutMs);
-    stream.on('end', () => { clearTimeout(timer); resolve(false); });
-    stream.on('error', err => { clearTimeout(timer); reject(err); });
-  });
-  if (timedOut) {
-    console.warn(`[Hermes] ${what} did not finish within ${timeoutMs / 1000}s — continuing without confirming it`);
-    return;
-  }
-  const { ExitCode } = await exec.inspect();
-  if (ExitCode !== 0) throw new Error(`${what} exited with ${ExitCode}`);
-}
-
 async function patchHermesSoul(container, soul) {
   const b64 = Buffer.from(soul).toString('base64');
   await new Promise(r => setTimeout(r, 5000));
