@@ -176,9 +176,16 @@ function configProvider(config) {
 // shows, which should be its operator's choice.
 const WEBAPP_PORT = 9120;
 
-// What Hermes's Bot Desktop needs (its own install hint, Debian names).
+// What Hermes's Bot Desktop needs (its own install hint, Debian names), plus two
+// it does not list. Without an icon theme the dock's Terminal and Browser draw as
+// blank squares, and computer_use has to guess which is which: a qwen3.8-27b run
+// opened the Terminal first and lost two minutes. Breeze is the second theme the
+// desktop's launcher looks for (73 MB; Papirus, the first, is 187 MB) and has
+// all three dock icons. Without a colour emoji font, emoji on web pages draw as
+// empty boxes in what the agent and the person watching see.
 const SCREEN_PACKAGES = ['tigervnc-standalone-server', 'xfce4-panel', 'xfwm4', 'xfdesktop4', 'xfce4-settings',
-  'xfce4-terminal', 'dbus-x11', 'x11-xserver-utils', 'x11-utils', 'x11-xkb-utils', 'xauth', 'fonts-dejavu-core'];
+  'xfce4-terminal', 'dbus-x11', 'x11-xserver-utils', 'x11-utils', 'x11-xkb-utils', 'xauth', 'fonts-dejavu-core',
+  'breeze-icon-theme', 'fonts-noto-color-emoji'];
 // Hermes's default is 30. Shorter here: an idle desktop holds about 220 MB and
 // an abandoned browser in it far more, on a machine shared by every guest.
 const SCREEN_IDLE_MINUTES = 15;
@@ -477,13 +484,14 @@ module.exports = {
   // Run as root in the guest at deploy. Hermes's own Install button runs
   // apt-get with sudo as the hermes user, who has no sudo here, and a package
   // installed in a container is gone at the next redeploy anyway: the panel
-  // installs them at every deploy instead. Skipped when Xvnc is already there
-  // (a restart, not a recreate). cua-driver goes in as the hermes user into its
+  // installs them at every deploy instead. Skipped when every package is already
+  // there (a restart, not a recreate); a container that has only some of them,
+  // such as one from before a package was added to the list, gets the rest. cua-driver goes in as the hermes user into its
   // home on the volume, so it survives redeploys and is only fetched once.
   screenInstallCommand() {
     return [
       'set -e',
-      'if ! command -v Xvnc >/dev/null 2>&1; then',
+      `if ! dpkg -s ${SCREEN_PACKAGES.join(' ')} >/dev/null 2>&1; then`,
       '  export DEBIAN_FRONTEND=noninteractive',
       '  apt-get update -qq',
       `  apt-get install -y -qq --no-install-recommends ${SCREEN_PACKAGES.join(' ')} >/dev/null`,
