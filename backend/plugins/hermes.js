@@ -181,11 +181,13 @@ const WEBAPP_PORT = 9120;
 // blank squares, and computer_use has to guess which is which: a qwen3.8-27b run
 // opened the Terminal first and lost two minutes. Breeze is the second theme the
 // desktop's launcher looks for (73 MB; Papirus, the first, is 187 MB) and has
-// all three dock icons. Without a colour emoji font, emoji on web pages draw as
-// empty boxes in what the agent and the person watching see.
+// all three dock icons. Its icons are SVG only, and without librsvg2-common GTK
+// has no SVG loader and still draws the blank squares. Without a colour emoji
+// font, emoji on web pages draw as empty boxes in what the agent and the person
+// watching see.
 const SCREEN_PACKAGES = ['tigervnc-standalone-server', 'xfce4-panel', 'xfwm4', 'xfdesktop4', 'xfce4-settings',
   'xfce4-terminal', 'dbus-x11', 'x11-xserver-utils', 'x11-utils', 'x11-xkb-utils', 'xauth', 'fonts-dejavu-core',
-  'breeze-icon-theme', 'fonts-noto-color-emoji'];
+  'breeze-icon-theme', 'librsvg2-common', 'fonts-noto-color-emoji'];
 // Hermes's default is 30. Shorter here: an idle desktop holds about 220 MB and
 // an abandoned browser in it far more, on a machine shared by every guest.
 const SCREEN_IDLE_MINUTES = 15;
