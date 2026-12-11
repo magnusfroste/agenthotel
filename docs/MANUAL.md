@@ -567,3 +567,27 @@ Do not restart Docker for this: without `live-restore` a restart stops every gue
 - **Needs attention** — the sidebar lists only the guests that need something, worst first (a fault, then a warning, then a deploy in progress, then waiting updates), newest problem first within a level, each with one line saying why, ten at most with the rest behind *Show more*. A guest stopped on purpose is not listed; one whose container stopped by itself is. Three or more guests with the same problem are one row, and so are waiting updates. Everyone, listed or not, is on **Agents & apps**: grouped as agents, tools and apps, those that need attention first and then by name, or sorted by name, busiest now, newest or runtime. The reasons come from `lib/attention.js`, as `attention` on `GET /api/agents`. Besides a stopped, broken or unreachable guest and failed model calls, a guest is listed for strain it cannot report itself: threads near or at its cap (above), and **scheduled jobs that keep failing** (`lib/cronHealth.js`). For each Hermes guest the panel reads every profile's `cron/jobs.json` every five minutes; a job that is on and not paused counts when Hermes has counted three failed runs in a row, or at once when it is `blocked` (a setup problem, such as a skill whose login is missing, that never fixes itself). The agent page lists those jobs with profile, id, status and the error; the phone hears once per job per failing spell. The first look after a panel restart only learns what is already failing, so an upgrade does not repeat old alerts.
 - **Activity** — the dashboard's CPU and memory per guest. *Last hour* shows one point a minute that the panel keeps all the time, so opening it shows what already happened, including builds that have ended; each guest is ranked by its average over the hour. *Live* samples every 3 s for the last 3 minutes, only while the view is open. The hour lives in memory only: nothing is written to disk, and it starts over when the panel restarts.
 - **Time zone** — Settings → Time zone picks the zone every time in the panel is shown in (deploys, events, backups, certificates). Unset, each browser shows times where it is. Display only: the hotel's clock, logs and scheduled jobs stay on UTC.
+
+### Plain http is sent on to https
+
+On a hotel with a panel domain, a request over plain `http://` for any hostname
+is answered with a redirect to the same address on `https://`. Without it a
+hostname that points straight at the server (a wildcard guest's sites, a
+project domain) was served in clear to anyone who left out the `s`, and an
+agent set up with an `http://` MCP address sent its key in clear on every call.
+
+A redirect cannot take back what the first request already carried. For
+hostnames behind Cloudflare's proxy, turn on **Always Use HTTPS** for the zone
+as well: there the redirect happens before the request reaches the server.
+
+What is left alone: the tunnel and NetBird's proxy (they reach Caddy over http
+from inside, with TLS ended before them), a proxy in front that says
+`X-Forwarded-Proto: https`, certificate challenges, and a hotel reached by IP
+address with no domain yet. To switch it off, set `https_redirect` to `off`:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"https_redirect":"off"}' https://panel.example.com/api/settings
+```
+
+It is gone within a minute, and back within a minute of clearing the setting.

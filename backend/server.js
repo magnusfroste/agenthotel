@@ -36,6 +36,7 @@ const netbirdPublish = require('./lib/netbirdPublish');
 const { sendNotification, anyChannelConfigured } = require('./lib/notify');
 const { listTemplates, getTemplate, saveTemplate, deleteTemplate, materializeDeploy } = require('./lib/templates');
 const { caddyFetch, caddySet } = require('./lib/caddyAdmin');
+const httpsRedirect = require('./lib/httpsRedirect');
 const { buildGuestRoute } = require('./lib/guestRoute');
 const onDemandTls = require('./lib/onDemandTls');
 const { evaluateHealth } = require('./lib/agentHealth');
@@ -3184,6 +3185,8 @@ async function addCaddyRoute(domain, containerName, port, layout = null) {
     const err = await res.text();
     throw new Error(`Failed to add Caddy route: ${err}`);
   }
+  // The new route went in at the front, ahead of the https redirect.
+  if (!isWildcard) await ensureHttpsRedirect();
 }
 
 // Remove the named volumes created for an agent (agenthotel-<id>-*). Called on
@@ -5218,6 +5221,37 @@ async function realClientIp() {
   }
 }
 
+// Plain http is sent on to https by one route at the front of srv0's list
+// (lib/httpsRedirect.js says why, and what it leaves alone). Agent routes are
+// inserted at the front too, so this runs after each of them and once a
+// minute: it puts the route back first, adds it when Caddy lost it, and takes
+// it away when the panel has no domain or the operator set https_redirect off.
+async function ensureHttpsRedirect() {
+  const caddyApiUrl = process.env.CADDY_API_URL || 'http://caddy:2019';
+  const routesUrl = `${caddyApiUrl}/config/apps/http/servers/srv0/routes`;
+  try {
+    const res = await caddyFetch(routesUrl);
+    if (!res.ok) return;
+    const want = httpsRedirect.wanted({ panelDomain: getSetting('panel_domain'), setting: getSetting('https_redirect') });
+    const step = httpsRedirect.plan(await res.json(), want);
+    if (step === 'none') return;
+    if (step === 'remove' || step === 'move') {
+      await caddyFetch(`${caddyApiUrl}/id/${httpsRedirect.ID}`, { method: 'DELETE' });
+    }
+    if (step === 'insert' || step === 'move') {
+      const put = await caddyFetch(`${routesUrl}/0`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(httpsRedirect.route())
+      });
+      if (!put.ok) console.warn(`[Caddy] Could not add the https redirect: ${put.status} ${(await put.text()).slice(0, 120)}`);
+      else if (step === 'insert') console.log('[Caddy] Plain http is sent on to https');
+    } else {
+      console.log('[Caddy] The https redirect is off');
+    }
+  } catch (err) {
+    console.warn(`[Caddy] Could not check the https redirect: ${err.message}`);
+  }
+}
+
 async function trustMeshProxies() {
   const caddyApiUrl = process.env.CADDY_API_URL || 'http://caddy:2019';
   try {
@@ -6543,6 +6577,7 @@ listen(async () => {
   // After the panel's own route, so a half-configured Caddy never leaves the
   // panel unreachable — that is the one route you need to fix the rest.
   await reconcileAgentRoutes().catch(err => console.error('[Caddy] Route reconcile failed:', err.message));
+  await ensureHttpsRedirect();
   setInterval(() => {
     runUptimeChecks().catch(err => console.error('[Uptime] Error:', err.message));
   }, 60 * 1000);
@@ -6574,6 +6609,7 @@ listen(async () => {
       .then(() => reconcileAgentRoutes({ onlyMissing: true }))
       .then(n => { if (n) console.log(`[Caddy] Restored ${n} route(s) that had gone missing`); })
       .then(() => removeUnownedRoutes())
+      .then(() => ensureHttpsRedirect())
       .catch(err => console.error('[Caddy] Reconcile failed:', err.message));
   }, 60 * 1000);
   runHealthChecks().catch(() => {}); // reconcile immediately, don't wait a minute
