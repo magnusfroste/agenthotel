@@ -534,6 +534,30 @@ Do not restart Docker for this: without `live-restore` a restart stops every gue
 
 ## Operations
 
+### Plain http is sent on to https
+
+On a hotel with a panel domain, a request over plain `http://` for any hostname
+is answered with a redirect to the same address on `https://`. Without it a
+hostname that points straight at the server (a wildcard guest's sites, a
+project domain) was served in clear to anyone who left out the `s`, and an
+agent set up with an `http://` MCP address sent its key in clear on every call.
+
+A redirect cannot take back what the first request already carried. For
+hostnames behind Cloudflare's proxy, turn on **Always Use HTTPS** for the zone
+as well: there the redirect happens before the request reaches the server.
+
+What is left alone: the tunnel and NetBird's proxy (they reach Caddy over http
+from inside, with TLS ended before them), a proxy in front that says
+`X-Forwarded-Proto: https`, certificate challenges, and a hotel reached by IP
+address with no domain yet. To switch it off, set `https_redirect` to `off`:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"https_redirect":"off"}' https://panel.example.com/api/settings
+```
+
+It is gone within a minute, and back within a minute of clearing the setting.
+
 - **Backups / migration** — System page: full instance export/import, or per-agent zip export (optionally including volume data; stop the agent first for a consistent copy).
 - **Updates** — the sidebar offers an Upgrade button when the running commit differs from `main`. It runs `git pull && docker compose build && docker compose up -d` on the host, in the checkout the panel was started from, and the panel restarts into the new image (progress: `GET /api/system/upgrade-log`, or `/var/log/agenthotel-upgrade.log` on the host). Requires the host access the panel already uses for the Server Console; without it the button reports the ssh command to run instead.
 - **Routing survives a Caddy restart** — Caddy holds its routes in memory
