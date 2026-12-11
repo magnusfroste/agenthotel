@@ -317,8 +317,9 @@ test('the screen is off unless asked for, and off is said out loud only when cho
 
 test('the screen install adds the packages once and cua-driver as the hermes user', () => {
   const cmd = hermes.screenInstallCommand();
-  assert.match(cmd, /if ! command -v Xvnc/);
+  assert.match(cmd, /if ! dpkg -s tigervnc-standalone-server .*fonts-noto-color-emoji >\/dev\/null 2>&1; then/);
   assert.match(cmd, /apt-get install -y -qq --no-install-recommends tigervnc-standalone-server .*xfwm4 .*fonts-dejavu-core/);
+  assert.match(cmd, /--no-install-recommends .* breeze-icon-theme fonts-noto-color-emoji >/, 'dock icons and emoji draw');
   assert.match(cmd, /rm -rf \/var\/lib\/apt\/lists/);
   assert.match(cmd, /su -s \/bin\/sh hermes -c .*computer-use install/);
   assert.ok(!/sudo/.test(cmd), 'runs as root through docker exec, not through sudo');
