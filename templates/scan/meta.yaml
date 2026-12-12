@@ -1,0 +1,105 @@
+name: Scan
+category: MCP Tool
+icon: scan
+color: '#4f46e5'
+source: builtin
+description: "The receipt ledger for a company and its agent. People photograph receipts and invoices from a phone, AgentScan reads each page once on the machine itself, and an agent searches the pile over MCP and matches it against the bank. Every document keeps its original, an id that is never reused, what was read from it, a comment and the agent's marks, and a year leaves as one zip."
+agentUse: |
+  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The key decides which box the agent reaches, and no tool takes a box. The agent works from text: export_csv and search_documents find a purchase by amount, date, merchant or card digits, mark_document records what it decided, comment_document answers the person on the receipt itself, and get_image is only for the pages that look wrong. The box is the ledger: the agent refers to a document by its id and keeps no copies or archive of its own, which the service tells it when it connects.
+instructions: |
+  Give it a domain. The agent uses `https://<domain>/mcp` with its key under Credentials as `Authorization: Bearer <key>`. Connect it like any other MCP server.
+
+  The person who scans needs one link and nothing else: no account and no app. Ask the agent for it (its tool `status` gives the box's upload page), or list every box with its link yourself:
+
+  `curl -H "Authorization: Bearer <OPERATOR_TOKEN>" https://<domain>/health/boxes`
+
+  OPERATOR_TOKEN is under Credentials. On the page, a camera button and a folder button take photos and PDFs, and each page shows what was read from it while the paper is still on the table. The page can be put on a phone's home screen. A link does not stop working by itself: changing OPERATOR_TOKEN under Environment ends every link and session, in every box, and makes new ones.
+
+  Pages are read on this server, by the built-in OCR. Nothing is sent anywhere and no key is needed. That reader is why the template asks for two cores and 2 GB of memory: about two seconds a page, about six for a phone photo. A vision model is optional, for the pages the reader leaves unclear: fill in its address and model on the form, and those page pictures go to that endpoint, so choose one you trust with the documents.
+
+  Several boxes, one per company or client: give each agent key a box as a third part in MCP_KEYS under Environment, e.g. `anna:<key>:alfa,erik:<key>:beta` (a box is a-z, 0-9 and -), and redeploy. A key reaches that box and no other, and each box has its own upload link, folder and index. A key without a box part reaches the box `main`. A key is 32+ characters, e.g. `openssl rand -hex 32`.
+
+  The box is where the receipts are kept. An agent cannot delete a file outright: what it removes lies in a bin for 30 days (BIN_DAYS) and can be brought back from the page. For long-term keeping, a year leaves as one zip with the originals, a register, the text, the history and checksums: "Yearly archive" on the upload page, or the agent's `export_archive`. Where accounting records have to be kept, and for how long, is for the business and its accountant to decide.
+
+  The data volume holds every original and everything read from it. It is as sensitive as the bookkeeping itself, and the hotel's backups include it.
+tags:
+- mcp
+- receipts
+- invoices
+- ocr
+- bookkeeping
+- hermes
+links:
+- label: Repository
+  url: https://github.com/magnusfroste/agentscan
+benefits:
+- title: A phone and a link
+  description: The person who scans opens one link, takes the pictures and sees at once what was read. No account, no app to install
+- title: The agent works from text
+  description: Five hundred pictures never pass through a chat. Each page is read once, and the agent asks for a picture only when the text is not enough
+- title: One ledger, not two
+  description: The original, the reading, the comment, the marks and the history stay with the document's id. The agent keeps a reference, never a copy
+- title: Nothing leaves the server
+  description: The built-in OCR runs on the machine itself. A vision model is a choice you make, for the unclear pages only
+features:
+- title: Thirteen MCP tools
+  description: status, list_documents, search_documents, read_document, get_image, set_reading, mark_document, comment_document, remove_document, restore_document, reread, export_csv and export_archive
+- title: Fields found by rules
+  description: Date, total, currency, VAT per rate, merchant, organisation number, card digits, invoice number and due date, in Swedish and English. A total is only taken from a line that says it is the total
+- title: Yearly archive
+  description: One zip per year with every original as it was uploaded, a register, the text, the history and SHA-256 checksums that still verify years later
+- title: A box per company
+  description: Each agent key reaches exactly one box, and each box has its own upload link, folder and index
+deploy:
+  runtime: git-app
+  repo: https://github.com/magnusfroste/agentscan
+  ref: main
+  port: 8000
+  healthcheck: /health
+  envFile: |
+    MCP_KEYS=${FIRST_AGENT}:${SCAN_AGENT_KEY}
+    OPERATOR_TOKEN=${OPERATOR_TOKEN}
+    LINK_SECRET=${LINK_SECRET}
+    PUBLIC_URL=https://${DOMAIN}
+    BIN_DAYS=${BIN_DAYS}
+    CPU_LIMIT=2
+    MEMORY_LIMIT_MB=2048
+  env:
+  - key: FIRST_AGENT
+    label: First agent
+    type: text
+    default: hermes
+    description: The name the first agent key gets. It is in the history next to everything that agent marks, corrects or removes
+  - key: BIN_DAYS
+    label: Days in the bin
+    type: text
+    default: '30'
+    description: How long a file an agent removed is kept before it is deleted
+  - key: PAGE_LANG
+    label: Language of the upload page
+    type: text
+    placeholder: sv or en
+    description: Optional. Left empty, the page follows the browser's language
+  - key: VISION_BASE_URL
+    label: Vision model address
+    type: text
+    placeholder: https://api.example.com/v1
+    description: Optional. Any OpenAI-compatible endpoint. The pages the built-in reader leaves unclear are sent there as pictures
+  - key: VISION_MODEL
+    label: Vision model
+    type: text
+    description: Optional. The model's name at that address
+  - key: VISION_API_KEY
+    label: Vision model key
+    type: password
+    description: Optional. The key for that address
+  secrets:
+  - key: SCAN_AGENT_KEY
+    generate: hex
+    bytes: 32
+  - key: OPERATOR_TOKEN
+    generate: hex
+    bytes: 32
+  - key: LINK_SECRET
+    generate: hex
+    bytes: 32

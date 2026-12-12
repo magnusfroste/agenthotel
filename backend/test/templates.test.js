@@ -159,6 +159,39 @@ test('the fortnox template sends the sign-in back to its own domain and generate
   assert.match(meta.instructions, /oauth\/callback/);
 });
 
+test('the scan template generates the agent key and the operator token, asks for what its reader needs and is no place', () => {
+  const fs = require('fs'); const path = require('path'); const yaml = require('js-yaml');
+  const meta = yaml.load(fs.readFileSync(path.join(__dirname, '../../templates/scan/meta.yaml'), 'utf8'));
+  const { runtime, port, config } = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'scan.example.se', AGENT_NAME: 'scan' });
+  assert.strictEqual(runtime, 'git-app');
+  assert.strictEqual(port, 8000);
+  assert.strictEqual(config.HEALTHCHECK_PATH, '/health');
+  // With https in PUBLIC_URL the service refuses a key sent over plain http.
+  assert.strictEqual(config.PUBLIC_URL, 'https://scan.example.se');
+  assert.match(config.MCP_KEYS, /^hermes:[0-9a-f]{64}$/);
+  // Under 32 characters the service turns the upload page off: people's links are derived from this token.
+  assert.match(config.OPERATOR_TOKEN, /^[0-9a-f]{64}$/);
+  assert.match(config.LINK_SECRET, /^[0-9a-f]{64}$/);
+  assert.notStrictEqual(config.OPERATOR_TOKEN, config.LINK_SECRET);
+  // The built-in OCR is why: a phone photo is read on the machine itself.
+  assert.strictEqual(config.CPU_LIMIT, '2');
+  assert.strictEqual(config.MEMORY_LIMIT_MB, '2048');
+  assert.strictEqual(config.BIN_DAYS, '30');
+  // Left empty there is no vision model, and no page picture leaves the server.
+  for (const k of ['VISION_BASE_URL', 'VISION_MODEL', 'VISION_API_KEY', 'PAGE_LANG']) assert.strictEqual(config[k], undefined, k);
+  const named = materializeDeploy(normalizeDeploy(meta.deploy),
+    { DOMAIN: 's.example.se', FIRST_AGENT: 'anna', VISION_BASE_URL: 'https://models.example.se/v1', VISION_MODEL: 'eyes' }).config;
+  assert.match(named.MCP_KEYS, /^anna:[0-9a-f]{64}$/);
+  assert.strictEqual(named.VISION_BASE_URL, 'https://models.example.se/v1');
+  assert.strictEqual(named.VISION_MODEL, 'eyes');
+  // Through the reception every guest would hold the same key, and a box is one company's receipts.
+  assert.strictEqual(meta.place, undefined);
+  // The operator's token goes in a header, never in an address.
+  assert.match(meta.instructions, /Authorization: Bearer <OPERATOR_TOKEN>" https:\/\/<domain>\/health\/boxes/);
+  assert.doesNotMatch(meta.instructions, /health\/<OPERATOR_TOKEN>/);
+  assert.match(meta.agentUse, /ledger/);
+});
+
 test('a docker-app template generates its secrets, fills in the domain and keeps its data in a named volume', () => {
   const fs = require('fs'); const path = require('path'); const yaml = require('js-yaml');
   const meta = yaml.load(fs.readFileSync(path.join(__dirname, '../../templates/n8n/meta.yaml'), 'utf8'));
