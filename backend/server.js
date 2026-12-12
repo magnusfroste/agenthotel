@@ -2244,7 +2244,7 @@ app.post('/api/agents', requireAuth, async (req, res) => {
       await enqueueDeploy(() => plugin.deploy(id, name, agentConfig, plugin), id, { kind: 'create', trigger: 'panel', config: agentConfig });
       await attachComposeRoute({ id }, plugin, agentConfig, domain);
     } else {
-      await enqueueDeploy(() => deployAgent(id, name, runtime, domain, image || plugin.defaultImage, port || plugin.defaultPort, agentConfig, plugin), id, { kind: 'create', trigger: 'panel', config: agentConfig });
+      await enqueueDeploy(() => deployAgent(id, name, runtime, domain, image || plugin.defaultImage, port || plugin.defaultPort, agentConfig, plugin), id, { kind: 'create', trigger: 'panel', config: agentConfig }, { heavy: !(await deployIsLight(runtime, plugin)) });
     }
 
     db.prepare("UPDATE agents SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(id);
@@ -2537,32 +2537,46 @@ app.post('/api/agents/import', requireAuth, async (req, res) => {
   }
 });
 
-// Serialize deploys/redeploys: concurrent image builds can saturate the host
-// and take the panel itself down with it. One deploy at a time, FIFO.
+// The deploy queue (lib/deployScheduler.js says how it decides): a deploy that
+// may build or pull an image runs alone, since concurrent builds can saturate
+// the host and take the panel itself down with it; one whose image is already
+// there runs beside up to DEPLOY_CONCURRENCY - 1 others (default 3; 1 puts
+// every deploy back in single file). One agent's deploys never overlap.
 //
 // deployQueue holds each agent's place while its deploy waits or runs, so the
 // health sweep can tell a deploy waiting its turn behind a long build from one
 // that is stuck (lib/deploysInFlight.js).
-let deployChain = Promise.resolve();
-const deployQueue = new Map();
-let deploySeq = 0;
+const deployScheduler = require('./lib/deployScheduler').createDeployScheduler({
+  limit: Math.max(1, parseInt(process.env.DEPLOY_CONCURRENCY, 10) || require('./lib/deployScheduler').DEFAULT_LIMIT)
+});
+const deployQueue = deployScheduler.entries;
 // meta { kind, trigger, config } names the deploy in its log; config's secret
-// values are masked out of it.
-function enqueueDeploy(work, agentId = null, meta = {}) {
-  const entry = { seq: ++deploySeq, startedAt: null };
-  if (agentId) deployQueue.set(agentId, entry);
+// values are masked out of it. heavy: false only when the caller knows the
+// deploy builds nothing (deployIsLight); unsaid, a deploy is heavy.
+function enqueueDeploy(work, agentId = null, meta = {}, { heavy = true } = {}) {
   const logId = agentId ? deployLog.queued(agentId, meta) : null;
-  if (logId && deployQueue.size > 1) deployLog.line(`Waiting for ${deployQueue.size - 1} deploy(s) ahead`, agentId);
-  const run = deployChain.then(() => {
-    entry.startedAt = Date.now();
-    return logId ? deployLog.run(logId, agentId, work) : work();
-  });
+  const ahead = deployScheduler.size();
+  if (logId && ahead > 0) deployLog.line(`${ahead} deploy(s) running or waiting; this one ${heavy ? 'may build, so it runs alone' : 'builds nothing and may run beside others'}`, agentId);
   // The update markers (lib/agentUpdates.js) describe what was deployed; a
   // finished deploy makes them stale, so the next look recomputes.
-  const leave = () => { if (deployQueue.get(agentId) === entry) deployQueue.delete(agentId); require('./lib/agentUpdates').invalidate(); };
-  run.then(leave, leave);
-  deployChain = run.catch(() => {});
-  return run;
+  const { done } = deployScheduler.enqueue(
+    () => (logId ? deployLog.run(logId, agentId, work) : work()),
+    { key: agentId, heavy, onLeave: () => require('./lib/agentUpdates').invalidate() }
+  );
+  return done;
+}
+
+// Whether a deploy of this runtime builds and pulls nothing: its image is
+// built from the shared template and is already here, and nobody asked for a
+// rebuild. Everything else counts as heavy: a compose stack (it may build its
+// own images), a runtime that prepares its own build (Git App rebuilds on
+// every deploy), a docker-app (it pulls), a template whose image is missing.
+async function deployIsLight(runtime, plugin, { rebuildImage = false } = {}) {
+  if (rebuildImage || !plugin || composeManaged(runtime)) return false;
+  if (runtime === 'docker-app' || typeof plugin.prepareBuild === 'function') return false;
+  if (!fs.existsSync(path.join('/templates', runtime, 'Dockerfile'))) return false;
+  try { await docker.getImage(`${runtime}-agenthotel:latest`).inspect(); return true; }
+  catch (e) { return false; }
 }
 
 // Build progress, per agent, while an image is being built. Docker streams
@@ -3149,7 +3163,17 @@ function routeLayoutOf(plugin, config, domain, port) {
   return typeof plugin?.routeLayout === 'function' ? plugin.routeLayout(config, domain, port) : null;
 }
 
-async function addCaddyRoute(domain, containerName, port, layout = null) {
+// Deploys run side by side now (deployIsLight), and adding a route reads
+// Caddy's route list and writes it back (the https redirect is moved to the
+// front after each insert). Two at once could each move the redirect and
+// leave it in twice, which makes Caddy reject the whole config. One route
+// change at a time.
+const caddyRouteLock = require('./lib/deployScheduler').createLock();
+function addCaddyRoute(...args) {
+  return caddyRouteLock(() => addCaddyRouteNow(...args));
+}
+
+async function addCaddyRouteNow(domain, containerName, port, layout = null) {
   const caddyApiUrl = process.env.CADDY_API_URL || 'http://caddy:2019';
   const fetch = require('node-fetch');
 
@@ -3556,7 +3580,7 @@ app.put('/api/agents/:id', requireAuth, async (req, res) => {
 
         await deployAgent(agent.id, agent.name, agent.runtime, updatedDomain, agent.image, agent.port, withCurrentLimits(agent.id, updatedConfig), plugin, { alreadyBuilt: true });
       }
-    }, req.params.id, { kind: 'update', trigger: 'settings saved', config: updatedConfig });
+    }, req.params.id, { kind: 'update', trigger: 'settings saved', config: updatedConfig }, { heavy: !(await deployIsLight(agent.runtime, plugin)) });
     if (buildError) {
       db.prepare("UPDATE agents SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(req.params.id);
       return res.status(500).json({ error: `Build failed, the agent was left running: ${buildError.message}` });
@@ -3808,7 +3832,7 @@ async function runRedeploy(agent, plugin, savedConfig, rebuildImage, gateEntry, 
         // The image is already built; deployAgent must not build it twice.
         await deployAgent(agent.id, agent.name, agent.runtime, agent.domain, agent.image, agent.port, withCurrentLimits(agent.id, config), plugin, { rebuildImage: false, alreadyBuilt: true });
       }
-    }, agentId, { kind: kind || (rebuildImage ? 'rebuild' : 'redeploy'), trigger: gateEntry.trigger || null, config });
+    }, agentId, { kind: kind || (rebuildImage ? 'rebuild' : 'redeploy'), trigger: gateEntry.trigger || null, config }, { heavy: !(await deployIsLight(agent.runtime, plugin, { rebuildImage })) });
 
     db.prepare("UPDATE agents SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(agentId);
     logEvent('agent.redeploy', agentId, `Redeployed agent ${agent.name}`);
