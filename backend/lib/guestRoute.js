@@ -79,4 +79,33 @@ function buildGuestRoute(domain, container, port, layout = null) {
   return route;
 }
 
-module.exports = { buildGuestRoute };
+// Which container and port a route sends the root of its domain to: the
+// reverse of buildGuestRoute. The Domains page used to read only the first
+// handler's upstream, and a layout's first handler is the subroute, which has
+// none. Every Hermes guest therefore showed as an orphaned route with a Remove
+// button, and on 2026-12-17 14 live guests were removed from Caddy by hand
+// (back within a minute, when the reconciler re-added them).
+// Returns { container, port } or null when no upstream can be found.
+function routeUpstream(route) {
+  const dialOf = (handlers) => {
+    for (const h of handlers || []) {
+      if (h && h.handler === 'subroute') {
+        // The catch-all comes last in a layout and serves the root of the domain.
+        const subs = h.routes || [];
+        for (let i = subs.length - 1; i >= 0; i--) {
+          const d = dialOf(subs[i] && subs[i].handle);
+          if (d) return d;
+        }
+      }
+      const dial = h && h.upstreams && h.upstreams[0] && h.upstreams[0].dial;
+      if (typeof dial === 'string' && dial) return dial;
+    }
+    return null;
+  };
+  const dial = dialOf(route && route.handle);
+  if (!dial) return null;
+  const i = dial.lastIndexOf(':');
+  return i > 0 ? { container: dial.slice(0, i), port: dial.slice(i + 1) } : { container: dial, port: '' };
+}
+
+module.exports = { buildGuestRoute, routeUpstream };
