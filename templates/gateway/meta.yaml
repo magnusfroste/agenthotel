@@ -1,0 +1,75 @@
+name: Gateway
+category: Docker App
+icon: network
+color: '#0d9488'
+source: builtin
+description: "One OpenAI-compatible address for every agent in the hotel, in front of the providers in this panel. An agent asks for liteit/auto or openrouter/some-model, and the gateway sends it to that provider with the provider's key and streams the answer back. When a provider changes its address or key, it changes here once, and no agent has to be touched. Each request is logged under the guest that made it, with tokens and timings but never the content."
+agentUse: |
+  As a model provider, not a tool. The panel gets a provider named `hotel` that points at the gateway, every guest receives HOTEL_API_KEY and HOTEL_BASE_URL like any provider's, and a model is written `hotel/<provider>/<model>`, for example `hotel/liteit/auto`. The agent sees the gateway's /v1/models: every provider's models with the provider in front.
+instructions: |
+  No domain is needed: the agents reach the gateway inside the hotel, by its container name. Deploy it, then:
+
+  1. Under Providers, add an OpenAI-compatible provider named `hotel`. Base URL: `http://<container name>:8080/v1`, where the container name is on the gateway's page (`agenthotel-git-app-<name>-<id>`). Key: GATEWAY_TOKEN under the gateway's Credentials.
+  2. Point an agent at it: its model becomes `hotel/liteit/auto` (any provider and model the gateway lists), and redeploy the agent. A new agent can be given it from the start.
+
+  The gateway reads the providers this panel passes it when it is deployed. After adding or changing a provider, redeploy the gateway: every agent pointed at it sees the change without a redeploy of its own. The redeploy is a few seconds in which agents cannot reach a model, so do it when no one is mid-answer. To offer only some providers, list them in GATEWAY_PROVIDERS, e.g. `liteit,openrouter`.
+
+  Usage per guest and per model, from the log in the data volume:
+
+  `curl -H "Authorization: Bearer <GATEWAY_TOKEN>" http://<container name>:8080/usage?days=7`
+
+  The log holds who called, the model, the status, the timings and the token counts, never what was asked or answered. A streamed answer has token counts only when the agent asks the provider for them; GATEWAY_STREAM_USAGE=true asks on its behalf.
+
+  Agents outside the hotel can use it too once it has a domain, with the same key. Without one it answers only inside the hotel.
+tags:
+- llm
+- gateway
+- proxy
+- openai
+- providers
+- hermes
+links:
+- label: Repository
+  url: https://github.com/magnusfroste/agentgateway
+benefits:
+- title: Change a provider once
+  description: A new address, a new key or a new provider is set in the panel and reaches every agent with one redeploy of the gateway, not one per agent and per profile
+- title: Know who uses what
+  description: Requests, tokens and errors per guest and per model, without a key per guest and without keeping any content
+- title: Small and always on
+  description: One Go binary of a few megabytes, idle at next to no CPU, with streams passed through as they come
+features:
+- title: Providers from the panel
+  description: Reads the provider keys and addresses the panel injects, own endpoints and the built-ins alike
+- title: provider/model routing
+  description: The part before the first slash picks the provider, the rest is the model, slashes and all
+- title: Callers by name
+  description: The calling guest is found from its container name on the hotel's network
+- title: Loop guard
+  description: A request that has passed the gateway once is refused, so a provider pointing back at it fails at once
+deploy:
+  runtime: git-app
+  repo: https://github.com/magnusfroste/agentgateway
+  ref: main
+  port: 8080
+  healthcheck: /health
+  envFile: |
+    GATEWAY_TOKEN=${GATEWAY_TOKEN}
+    GATEWAY_PROVIDERS=${GATEWAY_PROVIDERS}
+    GATEWAY_STREAM_USAGE=${GATEWAY_STREAM_USAGE}
+    INJECT_PROVIDER_ENV=true
+  env:
+  - key: GATEWAY_PROVIDERS
+    label: Providers to offer
+    type: text
+    placeholder: liteit,openrouter
+    description: Optional. Empty offers every provider in the panel. Written as the panel's provider names in lower case, without spaces or dots
+  - key: GATEWAY_STREAM_USAGE
+    label: Count tokens in streams
+    type: text
+    default: 'false'
+    description: true asks streaming providers for token counts even when the agent does not
+  secrets:
+  - key: GATEWAY_TOKEN
+    generate: hex
+    bytes: 32
