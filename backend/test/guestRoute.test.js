@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { buildGuestRoute } = require('../lib/guestRoute');
+const { buildGuestRoute, routeUpstream } = require('../lib/guestRoute');
 
 const LAYOUT = { rootPort: 9120, mounts: [{ prefix: '/admin', port: 9119, assetsFromReferer: true }] };
 
@@ -62,4 +62,30 @@ test('exact paths go to their interface as they are, before the mounts', () => {
   assert.deepStrictEqual(card.handle[0].upstreams, [{ dial: 'c:9900' }]);
   assert.deepStrictEqual(a2a.handle[0], { handler: 'rewrite', strip_path_prefix: '/a2a' });
   assert.deepStrictEqual(root.handle[0].upstreams, [{ dial: 'c:9119' }]);
+});
+
+// routeUpstream is what the Domains page reads to find a route's container.
+// Reading only the first handler made every layout route look orphaned
+// (2026-12-17: 14 live Hermes guests removed from the Domains page by hand).
+
+test('routeUpstream finds the container of a plain route', () => {
+  const route = buildGuestRoute('a.example.com', 'agenthotel-a', 8000);
+  assert.deepStrictEqual(routeUpstream(route), { container: 'agenthotel-a', port: '8000' });
+});
+
+test('routeUpstream looks inside a layout and reports the port the root goes to', () => {
+  const route = buildGuestRoute('a.example.com', 'agenthotel-hermes-a', 9119, LAYOUT);
+  assert.deepStrictEqual(routeUpstream(route), { container: 'agenthotel-hermes-a', port: '9120' });
+});
+
+test('routeUpstream survives a layout with exact paths ahead of the mounts', () => {
+  const layout = { ...LAYOUT, paths: [{ paths: ['/.well-known/agent-card.json'], port: 9121 }] };
+  const route = buildGuestRoute('a.example.com', 'c', 9119, layout);
+  assert.deepStrictEqual(routeUpstream(route), { container: 'c', port: '9120' });
+});
+
+test('routeUpstream gives null for a route with no upstream at all', () => {
+  assert.strictEqual(routeUpstream({ '@id': 'agent-x', handle: [{ handler: 'static_response' }] }), null);
+  assert.strictEqual(routeUpstream({}), null);
+  assert.strictEqual(routeUpstream(null), null);
 });

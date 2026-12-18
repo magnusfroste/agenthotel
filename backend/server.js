@@ -37,7 +37,7 @@ const { sendNotification, anyChannelConfigured } = require('./lib/notify');
 const { listTemplates, getTemplate, saveTemplate, deleteTemplate, materializeDeploy } = require('./lib/templates');
 const { caddyFetch, caddySet } = require('./lib/caddyAdmin');
 const httpsRedirect = require('./lib/httpsRedirect');
-const { buildGuestRoute } = require('./lib/guestRoute');
+const { buildGuestRoute, routeUpstream } = require('./lib/guestRoute');
 const onDemandTls = require('./lib/onDemandTls');
 const { evaluateHealth } = require('./lib/agentHealth');
 const deploys = require('./lib/deploysInFlight');
@@ -5676,10 +5676,13 @@ app.get('/api/domains', requireAuth, async (req, res) => {
       .filter(r => r['@id'] && r['@id'].startsWith('agent-'))
       .map(r => {
         const host = r.match?.[0]?.host?.[0] || 'unknown';
-        const upstream = r.handle?.[0]?.upstreams?.[0]?.dial || 'unknown';
-        const [container, port] = upstream.split(':');
+        const { container = 'unknown', port = '' } = routeUpstream(r) || {};
         const live = byName[container];
         const agent = db.prepare('SELECT name, runtime, status FROM agents WHERE domain = ?').get(host);
+        // A route an agent owns is never offered for removal: the reconciler
+        // puts it back within a minute, so removing it only takes the guest
+        // offline in between. Without a container it shows as missing.
+        const orphaned = !live && !agent;
         return {
           id: r['@id'],
           domain: host,
@@ -5688,8 +5691,8 @@ app.get('/api/domains', requireAuth, async (req, res) => {
           url: `https://${host}`,
           agentName: agent?.name || (live ? '(external container)' : '(orphaned route)'),
           runtime: agent?.runtime || 'external',
-          status: live ? (live.State === 'running' ? 'running' : live.State) : 'orphaned',
-          orphaned: !live
+          status: live ? (live.State === 'running' ? 'running' : live.State) : (agent ? 'missing' : 'orphaned'),
+          orphaned
         };
       });
 
@@ -5721,6 +5724,10 @@ app.delete('/api/domains/:id', requireAuth, async (req, res) => {
   try {
     const id = req.params.id;
     if (!id.startsWith('agent-')) return res.status(400).json({ error: 'Can only remove agent routes' });
+    const owner = db.prepare('SELECT name FROM agents WHERE domain = ?').get(id.slice('agent-'.length));
+    if (owner) {
+      return res.status(409).json({ error: `${owner.name} owns this route; the panel re-adds it every minute. Change or remove the agent's domain instead.` });
+    }
     const caddyApiUrl = process.env.CADDY_API_URL || 'http://caddy:2019';
     const fetch = require('node-fetch');
     const del = await caddyFetch(`${caddyApiUrl}/id/${id}`, { method: 'DELETE' });
