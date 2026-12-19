@@ -306,7 +306,7 @@ test('A2A inside the hotel only adds nothing to the environment', () => {
   assert.strictEqual(env.A2A_RATE_LIMIT, undefined);
 });
 
-test('the screen is off unless asked for, and off is said out loud only when chosen', () => {
+test('a config without the screen value is off, and off is said out loud only when chosen', () => {
   assert.strictEqual(hermes.screenOn({}), false);
   assert.strictEqual(hermes.screenOn({ HERMES_SCREEN: 'off' }), false);
   assert.strictEqual(hermes.screenOn({ HERMES_SCREEN: 'on' }), true);
@@ -328,6 +328,12 @@ test('the screen install adds the packages once and cua-driver as the hermes use
 test('HERMES_SCREEN is a panel setting, not something the container is given', () => {
   assert.ok(!('HERMES_SCREEN' in envOf({ HERMES_SCREEN: 'on' })));
   const field = hermes.configFields.find(f => f.key === 'HERMES_SCREEN');
-  assert.deepStrictEqual(field.options, ['off', 'on']);
-  assert.strictEqual(field.default, 'off');
+  assert.deepStrictEqual(field.options, ['on', 'off']);
+  assert.strictEqual(field.default, 'on');
+});
+
+test('a new guest gets the screen unless it chose off; an old guest with no value stays off', () => {
+  assert.strictEqual(hermes.buildConfig({ name: 'a', config: {} }).HERMES_SCREEN, 'on');
+  assert.strictEqual(hermes.buildConfig({ name: 'a', config: { HERMES_SCREEN: 'off' } }).HERMES_SCREEN, 'off');
+  assert.strictEqual(hermes.screenOn({}), false);
 });
