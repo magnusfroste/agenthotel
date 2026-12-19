@@ -307,8 +307,8 @@ module.exports = {
       description: 'true: the workspace at the domain and the dashboard at /admin, one login for both. false: the dashboard at the domain. Takes effect on redeploy' },
     { key: 'HERMES_A2A_PUBLIC', label: 'A2A reachable from the internet', type: 'select', options: ['false', 'true'], default: 'false',
       description: 'true: agents outside the hotel call this one at https://<domain>/a2a. Needs A2A_PORT and A2A_PEER_TOKENS (name:token per caller); only those tokens get in, 20 calls a minute each. Guests in the hotel reach it without this. Takes effect on redeploy' },
-    { key: 'HERMES_SCREEN', label: 'Screen (Bot Desktop)', type: 'select', options: ['off', 'on'], default: 'off',
-      description: 'on: the agent gets its own desktop with a visible browser, which you watch and take over in the web app (logins, 2FA, CAPTCHAs). The deploy installs the desktop packages and cua-driver, the screen starts when the agent needs it and stops after 15 idle minutes. Idle it holds about 220 MB, with a browser over 1 GB: give the agent 4 GB of memory. off: nothing is installed and no screen can start. Takes effect on redeploy' },
+    { key: 'HERMES_SCREEN', label: 'Screen (Bot Desktop)', type: 'select', options: ['on', 'off'], default: 'on',
+      description: 'on: the agent gets its own desktop with a visible browser, which you watch and take over in the web app (logins, 2FA, CAPTCHAs). The deploy installs the desktop packages and cua-driver, the screen starts when the agent needs it and stops after 15 idle minutes. Idle it holds about 220 MB, with a browser over 1 GB: give the agent 4 GB of memory. off: nothing is installed and no screen can start. New agents start with on; one created before 2026-12-19 with no value set is off. Takes effect on redeploy' },
     { key: 'HERMES_SOUL', label: 'Who this agent is', type: 'textarea', required: false,
       placeholder: 'You are the caretaker of this hotel. You look after the shared data store…',
       description: "Appended to the agent's SOUL.md, which hermes injects into every session. The stock instructions are kept" },
@@ -339,6 +339,10 @@ module.exports = {
     // buildConfig runs only when an agent is created, so this is the default for
     // new guests and never changes one that already exists.
     if (!autoConfig.HERMES_WEBAPP) autoConfig.HERMES_WEBAPP = 'true';
+    // The screen too (2026-12-19): every new guest may start its own desktop when
+    // it needs one. It costs nothing until it starts and stops after 15 idle
+    // minutes. A guest with no value, created before this, stays off.
+    if (!autoConfig.HERMES_SCREEN) autoConfig.HERMES_SCREEN = 'on';
 
     // A generated password per agent, written into the config so it shows up
     // under Credentials like every other secret the panel owns. buildEnv still
