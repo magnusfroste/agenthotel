@@ -18,7 +18,9 @@ instructions: |
 
   Behind Cloudflare with the orange cloud, its free certificate also covers only one level below the zone, and its Browser Integrity Check blocks some agents' HTTP clients. With DNS only (grey cloud) this server answers directly.
 
-  The Domain field is the Lobby's own name, where /admin and /mcp live. Create the first site there: open https://<domain>/admin, log in with the admin user and the generated password under Credentials, and create a site named after the domain.
+  The Domain field is the Lobby's own name, where /admin and /mcp live. On its first start with a domain the Lobby writes a front page there (what Lobby is, how an agent runs it, a link to the source) and ten example sites it lists. A site named `<name>.<domain>` answers at that hostname when `*.<domain>` is under Extra domains, and otherwise at `https://<domain>/<name>/`, so the examples work on the default guest domain with no DNS of your own. It happens once per domain and never over an existing page, so a deleted example stays deleted; set LOBBY_STARTER=off to skip it. Pages published on the hotel's own domain carry its name, so give the Lobby a domain of your own before publishing anything real.
+
+  To edit by hand, open https://<domain>/admin and log in with the admin user and the generated password under Credentials.
 
   Agents use https://<domain>/mcp with the generated API token as `Authorization: Bearer <token>`. The server describes itself: describe_format gives the page format, check_site says what is wrong with a page before it is published, and list_sites, read_site, write_site, delete_site and list_themes do the rest.
 tags:
