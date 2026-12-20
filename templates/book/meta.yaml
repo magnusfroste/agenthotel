@@ -3,9 +3,9 @@ category: MCP Tool
 icon: book
 color: '#1f5f4a'
 source: builtin
-description: "Double-entry bookkeeping an agent keeps over MCP, for a Swedish company: BAS 2024, verifications with their documents, the VAT return box by box, month close and SIE 4 in and out. One SQLite file per company, and a page where the person whose books they are sees the same books and posts what the agent left as drafts. FlowWink's accounting, standalone."
+description: "Double-entry bookkeeping and customer invoices an agent keeps over MCP, for a Swedish company: BAS 2024, verifications with their documents, the VAT return box by box, month close, SIE 4 in and out, and invoices as PDF sent from the company's own mailbox. One SQLite file per company, and a page where the person whose books they are sees the same books and posts what the agent left as drafts. FlowWink's accounting, standalone."
 agentUse: |
-  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The key decides which book (company) the agent keeps, and no tool takes a book. The agent starts with agent_context and check_books, books with manage_journal_entry (from a template with the net amount, or its own lines, always with the document it booked from), corrects a mistake with a mirror entry instead of an edit, prepares the VAT return with prepare_vat_return and closes months with month_close_checklist and close_accounting_period. The tools carry FlowWink's accounting names, so an agent that booked there books here. The ledger refuses what a bookkeeper must not do: changing what is posted, booking into a closed month, debit not equal to credit.
+  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The key decides which book (company) the agent keeps, and no tool takes a book. The agent starts with agent_context and check_books, books with manage_journal_entry (from a template with the net amount, or its own lines, always with the document it booked from), corrects a mistake with a mirror entry instead of an edit, prepares the VAT return with prepare_vat_return and closes months with month_close_checklist and close_accounting_period. It invoices with manage_customer and manage_invoice (issuing books the invoice), records payments with record_invoice_payment and corrects with create_credit_note; by default it prepares the invoice mail and the person sends it on the page. The tools carry FlowWink's accounting names, so an agent that booked there books here. The ledger refuses what a bookkeeper must not do: changing what is posted, booking into a closed month, debit not equal to credit.
 instructions: |
   Give it a domain. The agent uses `https://<domain>/mcp` with its key under Credentials as `Authorization: Bearer <key>`. Connect it like any other MCP server, then ask the agent to set the company (name, organisation number, legal form, VAT period, the fiscal year's first month): it starts with agent_context and asks for what is missing.
 
@@ -18,6 +18,8 @@ instructions: |
   Moving in from Fortnox, Visma or Bokio: export SIE 4 there and import it on the page (Inställningar → Importera SIE-fil), or let the agent do it with import_sie_file. The first file's opening balances become the books' start; verifications keep their numbers. The year leaves the same way, as SIE 4 for the accountant.
 
   Several companies: give each agent key a book as a third part in MCP_KEYS under Environment, e.g. `anna:<key>:alfa-ab,erik:<key>:beta-hb` (a book is a-z, 0-9 and -), and redeploy. A key reaches that book and no other, and each book has its own link. A key without a book part keeps the book `main`. A key is 32+ characters, e.g. `openssl rand -hex 32`.
+
+  Invoices: the agent writes them as data and Book renders every one from the same template as a PDF, with what a Swedish invoice must carry. Before the first one, the company's address, VAT number, registered office and bankgiro (or plusgiro or IBAN) must be set, on the page or by the agent. To send by mail, set SMTP_URL and SMTP_FROM under Environment to the company's own mailbox, e.g. `smtp://faktura%40firma.se:<password>@smtp.firma.se:587` (smtps:// for port 465; write @ and : in the user and password as %40 and %3A), and redeploy. Without them the page shows the PDF to send by hand. Who presses send is the person's switch on the page: by default the agent only prepares the mail.
 
   Documents are references, not files: a link, or `scan:<id>` for a receipt in Scan, which is where the pictures are kept. The data volume holds the books and is as sensitive as the bookkeeping itself; the hotel's backups include it. Nothing is sent anywhere and no model is called. Have an accountant check the VAT return before it is filed: Book prepares it, it does not file.
 tags:
@@ -38,7 +40,7 @@ benefits:
 - title: Your books in one file
   description: One SQLite file per company on your own server, out again as SIE 4 whenever you or your accountant want
 - title: Same tools as FlowWink
-  description: 25 MCP tools with FlowWink's accounting names, so what an agent learned there works here
+  description: 32 MCP tools with FlowWink's accounting and invoicing names, so what an agent learned there works here
 features:
 - title: BAS 2024
   description: The whole chart (1 262 accounts, the common 460 active) and 98 posting templates booked from a net amount
@@ -46,6 +48,8 @@ features:
   description: Every SKV 4700 box from the posted ledger, VAT accounts outside the return named, the VAT settlement left out, and the filing calendar with what was filed
 - title: Month close
   description: A checklist per month, months closed in order, corrections dated in an open month, a person reopens with a reason
+- title: Invoices
+  description: Issued from one numbered series with OCR, booked on issue, credited instead of edited, paid in part or whole, overdue and reminders named. EU, export and reverse-charge invoices land in the right VAT box
 - title: SIE 4 in and out
   description: Reads the bytes in whatever encoding they really are, imports chart, opening balances and verifications without doubles, and exports the year in CP437 as the format says
 deploy:
@@ -67,6 +71,16 @@ deploy:
     type: text
     default: hermes
     description: The name the first agent key gets. It is in the book's history next to everything that agent books, posts or corrects
+  - key: SMTP_URL
+    label: Mail server for invoices
+    type: password
+    placeholder: smtp://user%40firma.se:password@smtp.firma.se:587
+    description: Optional. The company's own mailbox, which invoices are sent from. smtp:// uses STARTTLS, smtps:// TLS. Left empty, invoices are sent by hand
+  - key: SMTP_FROM
+    label: Invoices are sent from
+    type: text
+    placeholder: faktura@firma.se
+    description: Optional. The address the mail comes from; the mail server must allow it
   - key: PAGE_LANG
     label: Language of the page
     type: text
