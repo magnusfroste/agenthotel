@@ -5,21 +5,25 @@ const { createReplacedImages, waitUntilSettled } = require('../lib/replacedImage
 
 const quiet = { log() {}, warn() {} };
 
-function fakeDocker({ containers = [], failRemove = {}, tags = {} } = {}) {
+function fakeDocker({ containers = [], failRemove = {}, tags = {}, repoTags = {} } = {}) {
   const removed = [];
   return {
     removed,
     containers,
     // tag -> image id it points at
     tags,
+    // image id -> the tags it carries (an id not listed carries none)
+    repoTags,
     async listContainers(opts) {
       assert.deepStrictEqual(opts, { all: true }, 'stopped containers count too');
       return this.containers;
     },
     getImage(id) {
       const tags = this.tags;
+      const carried = this.repoTags;
       return {
         async inspect() {
+          if (carried[id]) return { Id: id, RepoTags: carried[id] };
           if (!tags[id]) { const e = new Error('No such image'); e.statusCode = 404; throw e; }
           return { Id: tags[id] };
         },
@@ -199,6 +203,23 @@ test('an image its tag points at is not removed, whoever retagged it', async () 
   assert.deepStrictEqual(await images.sweep(), []);
   assert.deepStrictEqual(docker.removed, []);
   assert.deepStrictEqual(images.entries(), [], 'it is current, not replaced');
+});
+
+test('an image that carries another tag is kept and forgotten, not removed', async () => {
+  // 2026-12-22: the old hermes image was tagged 1.0.7 as the rollback for a
+  // rollout; removing it by id took the tag with it.
+  const HERMES = 'hermes-agenthotel:latest';
+  const docker = fakeDocker({
+    tags: { [HERMES]: 'sha256:NEW' },
+    repoTags: { 'sha256:OLD': ['hermes-agenthotel:1.0.7'], 'sha256:NONE': ['<none>:<none>'] }
+  });
+  const images = createReplacedImages(docker, { log: quiet });
+  images.retire('sha256:OLD', { tag: HERMES, agentId: REEL });
+  images.retire('sha256:NONE', { tag: HERMES, agentId: REEL });
+  images.release(REEL);
+  assert.deepStrictEqual(await images.sweep(), ['sha256:NONE'], 'only the dangling one goes');
+  assert.deepStrictEqual(docker.removed, ['sha256:NONE']);
+  assert.deepStrictEqual(images.entries(), [], 'the tagged one is no longer the sweep\'s');
 });
 
 test('a second retirement of the same image keeps the first', async () => {
