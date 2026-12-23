@@ -192,6 +192,40 @@ test('the scan template generates the agent key and the operator token, asks for
   assert.match(meta.agentUse, /ledger/);
 });
 
+test('the book template generates the agent key and the operator token, stays small and is no place', () => {
+  const fs = require('fs'); const path = require('path'); const yaml = require('js-yaml');
+  const meta = yaml.load(fs.readFileSync(path.join(__dirname, '../../templates/book/meta.yaml'), 'utf8'));
+  const { runtime, port, config } = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'book.example.se', AGENT_NAME: 'book' });
+  assert.strictEqual(runtime, 'git-app');
+  assert.strictEqual(port, 8000);
+  assert.strictEqual(config.HEALTHCHECK_PATH, '/health');
+  // With https in PUBLIC_URL the service refuses a key sent over plain http.
+  assert.strictEqual(config.PUBLIC_URL, 'https://book.example.se');
+  assert.match(config.MCP_KEYS, /^hermes:[0-9a-f]{64}$/);
+  // Under 32 characters the service turns the person's page off: the links are derived from this token.
+  assert.match(config.OPERATOR_TOKEN, /^[0-9a-f]{64}$/);
+  assert.match(config.LINK_SECRET, /^[0-9a-f]{64}$/);
+  assert.notStrictEqual(config.OPERATOR_TOKEN, config.LINK_SECRET);
+  // Python's standard library and SQLite: no reader, no model.
+  assert.strictEqual(config.CPU_LIMIT, '0.5');
+  assert.strictEqual(config.MEMORY_LIMIT_MB, '256');
+  assert.strictEqual(config.PAGE_LANG, undefined);
+  const named = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'b.example.se', FIRST_AGENT: 'anna', PAGE_LANG: 'sv' }).config;
+  assert.match(named.MCP_KEYS, /^anna:[0-9a-f]{64}$/);
+  assert.strictEqual(named.PAGE_LANG, 'sv');
+  // A new book is a real one: no limit is opened to agents unless the form says so, and then it is passed on.
+  assert.strictEqual(config.AGENT_UNLOCK, undefined);
+  assert.strictEqual(config.CREATIVE_MODE, undefined);
+  const test = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'b.example.se', AGENT_UNLOCK: 'main:all; alfa-ab:none', CREATIVE_MODE: 'main' }).config;
+  assert.strictEqual(test.AGENT_UNLOCK, 'main:all; alfa-ab:none');
+  assert.strictEqual(test.CREATIVE_MODE, 'main');
+  // Through the reception every guest would hold the same key, and a book is one company's accounts.
+  assert.strictEqual(meta.place, undefined);
+  // The operator's token goes in a header, never in an address.
+  assert.match(meta.instructions, /Authorization: Bearer <OPERATOR_TOKEN>" https:\/\/<domain>\/health\/books/);
+  assert.match(meta.agentUse, /FlowWink/);
+});
+
 test('a docker-app template generates its secrets, fills in the domain and keeps its data in a named volume', () => {
   const fs = require('fs'); const path = require('path'); const yaml = require('js-yaml');
   const meta = yaml.load(fs.readFileSync(path.join(__dirname, '../../templates/n8n/meta.yaml'), 'utf8'));
