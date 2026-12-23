@@ -3,21 +3,27 @@ category: MCP Tool
 icon: book
 color: '#1f5f4a'
 source: builtin
-description: "Double-entry bookkeeping and customer invoices an agent keeps over MCP, for a Swedish company: BAS 2024, verifications with their documents, the VAT return box by box, month close, SIE 4 in and out, and invoices as PDF sent from the company's own mailbox. One SQLite file per company, and a page where the person whose books they are sees the same books and posts what the agent left as drafts. FlowWink's accounting, standalone."
+description: "Double-entry bookkeeping and customer invoices an agent keeps over MCP, for a Swedish company: BAS 2024, verifications with their documents, the VAT return box by box, month and year-end close, expenses people paid themselves, SIE 4 in and out, and invoices as PDF sent from the company's own mailbox. One SQLite file per company, and a page where the person whose books they are sees the same books and posts what the agent left as drafts. FlowWink's accounting, standalone."
 agentUse: |
-  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The key decides which book (company) the agent keeps, and no tool takes a book. The agent starts with agent_context and check_books, books with manage_journal_entry (from a template with the net amount, or its own lines, always with the document it booked from), corrects a mistake with a mirror entry instead of an edit, prepares the VAT return with prepare_vat_return and closes months with month_close_checklist and close_accounting_period. It invoices with manage_customer and manage_invoice (issuing books the invoice), records payments with record_invoice_payment and corrects with create_credit_note; by default it prepares the invoice mail and the person sends it on the page. The tools carry FlowWink's accounting names, so an agent that booked there books here. The ledger refuses what a bookkeeper must not do: changing what is posted, booking into a closed month, debit not equal to credit.
+  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The key decides which book (company) the agent keeps, and no tool takes a book. The agent starts with agent_context and check_books, books with manage_journal_entry (from a template with the net amount, or its own lines, always with the document it booked from), corrects a mistake with a mirror entry instead of an edit, prepares the VAT return with prepare_vat_return closes months with month_close_checklist and close_accounting_period, and takes the year-end step by step with year_end_checklist. What a person paid out of their own pocket is recorded with manage_expenses and gathered with generate_monthly_expense_report; approving the report books it. It invoices with manage_customer and manage_invoice (issuing books the invoice), records payments with record_invoice_payment and corrects with create_credit_note; by default it prepares the invoice mail and the person sends it on the page. The tools carry FlowWink's accounting names, so an agent that booked there books here. The ledger refuses what a bookkeeper must not do: changing what is posted, booking into a closed month, debit not equal to credit. agent_context says which of those limits the operator has opened in this book.
 instructions: |
   Give it a domain. The agent uses `https://<domain>/mcp` with its key under Credentials as `Authorization: Bearer <key>`. Connect it like any other MCP server, then ask the agent to set the company (name, organisation number, legal form, VAT period, the fiscal year's first month): it starts with agent_context and asks for what is missing.
 
-  The person whose books they are needs one link and nothing else. List every book with its link:
+  Open `https://<domain>/` and paste OPERATOR_TOKEN (under Credentials): with one book it opens, with several it lists each book with the link for its owner. The person whose books they are needs that link and nothing else. The same list as JSON:
 
   `curl -H "Authorization: Bearer <OPERATOR_TOKEN>" https://<domain>/health/books`
 
-  OPERATOR_TOKEN is under Credentials. The page shows what needs attention, the coming deadlines, every verification with its document, the ledger, the income statement and balance sheet, the VAT return and the months. On it, the person can switch the book so that what an agent books waits as a draft until the person posts it; only the person can switch it back. Changing OPERATOR_TOKEN under Environment ends every link and session and makes new ones.
+  The page shows what needs attention, the coming deadlines, every verification with its document, the ledger, the income statement and balance sheet, the VAT return and the months. On it, the person can switch the book so that what an agent books waits as a draft until the person posts it; only the person can switch it back. Changing OPERATOR_TOKEN under Environment ends every link and session and makes new ones.
 
   Moving in from Fortnox, Visma or Bokio: export SIE 4 there and import it on the page (Inställningar → Importera SIE-fil), or let the agent do it with import_sie_file. The first file's opening balances become the books' start; verifications keep their numbers. The year leaves the same way, as SIE 4 for the accountant.
 
+  More agents for a company: the person makes a key for each on the page, under Agenter. It is shown once, reaches that book only and can be revoked there.
+
   Several companies: give each agent key a book as a third part in MCP_KEYS under Environment, e.g. `anna:<key>:alfa-ab,erik:<key>:beta-hb` (a book is a-z, 0-9 and -), and redeploy. A key reaches that book and no other, and each book has its own link. A key without a book part keeps the book `main`. A key is 32+ characters, e.g. `openssl rand -hex 32`.
+
+  What an agent may do on its own. By default only the person changes who posts, who sends invoices, who approves expenses and the mileage rates, reopens a closed month and makes agent keys. AGENT_UNLOCK under Environment opens these to agents: a comma list of `agent_posting`, `invoice_sending`, `expense_approval`, `mileage_rates`, `reopen_month` and `agent_keys`, or `all`. The list is for every book; `book:list` is for one, and several are separated by `;`, e.g. `all; alfa-ab:none` or `main:all`.
+
+  CREATIVE_MODE is for testing, or for putting a year together after the fact: posted verifications can then be changed and deleted, an agent may reopen months, and a SIE file can be imported again from scratch. `true` is every book, `demo` or `main,demo` only the books named. Everything is still in the history and the page shows a warning. Leave it empty for real books and turn it off before the books are final: until then it is not a book under Bokföringslagen. Redeploy after changing either.
 
   Invoices: the agent writes them as data and Book renders every one from the same template as a PDF, with what a Swedish invoice must carry. Before the first one, the company's address, VAT number, registered office and bankgiro (or plusgiro or IBAN) must be set, on the page or by the agent. To send by mail, set SMTP_URL and SMTP_FROM under Environment to the company's own mailbox, e.g. `smtp://faktura%40firma.se:<password>@smtp.firma.se:587` (smtps:// for port 465; write @ and : in the user and password as %40 and %3A), and redeploy. Without them the page shows the PDF to send by hand. Who presses send is the person's switch on the page: by default the agent only prepares the mail.
 
@@ -40,14 +46,18 @@ benefits:
 - title: Your books in one file
   description: One SQLite file per company on your own server, out again as SIE 4 whenever you or your accountant want
 - title: Same tools as FlowWink
-  description: 32 MCP tools with FlowWink's accounting and invoicing names, so what an agent learned there works here
+  description: Some forty MCP tools with FlowWink's accounting and invoicing names, so what an agent learned there works here
 features:
 - title: BAS 2024
-  description: The whole chart (1 262 accounts, the common 460 active) and 98 posting templates booked from a net amount
+  description: The whole chart (1 262 accounts, the common 460 active) found with everyday words, and over a hundred posting templates booked from a net amount
 - title: Momsdeklaration
   description: Every SKV 4700 box from the posted ledger, VAT accounts outside the return named, the VAT settlement left out, and the filing calendar with what was filed
 - title: Month close
   description: A checklist per month, months closed in order, corrections dated in an open month, a person reopens with a reason
+- title: Year-end
+  description: Step by step and in order, with the VAT settlement, tax and result ready to book, and the questions only the person can answer
+- title: Expenses
+  description: What people paid themselves and mileage, each from its receipt, gathered in a report. Approving it books the cost, the VAT and what the company owes the person
 - title: Invoices
   description: Issued from one numbered series with OCR, booked on issue, credited instead of edited, paid in part or whole, overdue and reminders named. EU, export and reverse-charge invoices land in the right VAT box
 - title: SIE 4 in and out
@@ -86,6 +96,16 @@ deploy:
     type: text
     placeholder: sv or en
     description: Optional. Left empty, the page follows the browser's language
+  - key: AGENT_UNLOCK
+    label: What agents may do without the person
+    type: text
+    placeholder: e.g. expense_approval, or main:all
+    description: Optional. Left empty, only the person changes who posts, sends and approves, reopens a month and makes agent keys. See the instructions for the names
+  - key: CREATIVE_MODE
+    label: Creative mode (test books)
+    type: text
+    placeholder: e.g. demo
+    description: Optional, for tests or a year put together after the fact. Names the books where posted verifications can be changed and deleted. Leave empty for real books
   secrets:
   - key: BOOK_AGENT_KEY
     generate: hex

@@ -213,6 +213,12 @@ test('the book template generates the agent key and the operator token, stays sm
   const named = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'b.example.se', FIRST_AGENT: 'anna', PAGE_LANG: 'sv' }).config;
   assert.match(named.MCP_KEYS, /^anna:[0-9a-f]{64}$/);
   assert.strictEqual(named.PAGE_LANG, 'sv');
+  // A new book is a real one: no limit is opened to agents unless the form says so, and then it is passed on.
+  assert.strictEqual(config.AGENT_UNLOCK, undefined);
+  assert.strictEqual(config.CREATIVE_MODE, undefined);
+  const test = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'b.example.se', AGENT_UNLOCK: 'main:all; alfa-ab:none', CREATIVE_MODE: 'main' }).config;
+  assert.strictEqual(test.AGENT_UNLOCK, 'main:all; alfa-ab:none');
+  assert.strictEqual(test.CREATIVE_MODE, 'main');
   // Through the reception every guest would hold the same key, and a book is one company's accounts.
   assert.strictEqual(meta.place, undefined);
   // The operator's token goes in a header, never in an address.
