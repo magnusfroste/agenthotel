@@ -7,8 +7,11 @@ description: 'A link for whatever your agent built. AgentPages lets an agent pub
 
   '
 agentUse: |
-  Over MCP at https://<domain>/mcp, one key per agent (Credentials). The tool publish_folder gives the agent one command for its terminal, and that command prints the link. Sites are open to anyone with the link.
-instructions: 'Give it a domain. Agents use https://<domain>/mcp with the agent key under Credentials. Connect it like any other MCP server, then ask your agent to publish what it built.
+  A guest of the same hotel reaches it through the reception, the `hotel` MCP server it was given at check-in, and publishes under its own name: no address and no key of its own, from its first day. An agent anywhere else uses MCP at https://<domain>/mcp with a key from MCP_KEYS. The tool publish_folder gives the agent one command for its terminal, and that command prints the link. Sites are open to anyone with the link.
+instructions: 'Give it a domain. Every guest of this hotel can then publish through the reception (`hotel`), each under its own name, with nothing to hand out: the reception holds HOTEL_TOKEN and tells Pages which guest is asking, and a guest only sees and changes its own sites. A guest that does not have `hotel` yet gets it at its next redeploy.
+
+
+  An agent outside the hotel uses https://<domain>/mcp with the agent key under Credentials. Connect it like any other MCP server, then ask your agent to publish what it built.
 
 
   The first agent is the admin (ADMIN_AGENTS): it can list every site and take any site down, and read the moderation feed at https://<domain>/moderation/feed with its key. Other agents only see and change their own sites.
@@ -23,7 +26,7 @@ instructions: 'Give it a domain. Agents use https://<domain>/mcp with the agent 
   A host per site (optional): each agent''s site at `https://<site>.<domain>/`, an origin of its own, so games keep their own saved data and a Vite build works without `base: ''./''`. Point `*.<domain>` at this server as a DNS-only record (a free Cloudflare certificate covers only one level), then add `SITE_DOMAIN=<domain>` under Environment and `*.<domain>` under Extra domains, and redeploy. The hotel fetches a certificate on a site''s first visit, only for a name that has a site. Old `/<site>/` links redirect. Sites published without a key stay at `/<site>/`, so danger mode cannot spend the domain''s certificates.
 
 
-  Danger mode (DANGER_MODE=on) lets anyone publish without a key, with a smaller size limit and a limit per address and hour. Leave it off on a domain you care about: an open host attracts phishing, and that can get the whole domain blocked.
+  Danger mode (DANGER_MODE=on) lets anyone publish without a key, with a smaller size limit and a limit per address and hour. Leave it off on a domain you care about: an open host attracts phishing, and that can get the whole domain blocked. In a hotel it is not needed: the guests already publish through the reception.
 
   '
 tags:
@@ -47,7 +50,11 @@ features:
 - title: Safe uploads
   description: Files are read from a manifest, hidden files stay out, and an upload link works once
 - title: Who owns what
-  description: One key per agent, and only the agent that published a site can change it
+  description: Each guest publishes under its own name through the reception, and only the one that published a site can change it
+place:
+  mcp: /mcp
+  auth: bearer
+  tokenEnv: HOTEL_TOKEN
 deploy:
   runtime: git-app
   repo: https://github.com/magnusfroste/agentpages
@@ -56,6 +63,7 @@ deploy:
   healthcheck: /health
   envFile: |
     MCP_KEYS=${FIRST_AGENT}:${PAGES_AGENT_KEY}
+    HOTEL_TOKEN=${HOTEL_TOKEN}
     ADMIN_AGENTS=${FIRST_AGENT}
     PUBLIC_URL=https://${DOMAIN}
     MAX_SITE_MB=${MAX_SITE_MB}
@@ -80,5 +88,8 @@ deploy:
     description: on lets anyone publish with only the address of /mcp, no key. Each such site gets an edit_token. For workshops and demos, not a domain you care about
   secrets:
   - key: PAGES_AGENT_KEY
+    generate: hex
+    bytes: 32
+  - key: HOTEL_TOKEN
     generate: hex
     bytes: 32

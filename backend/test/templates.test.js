@@ -291,6 +291,16 @@ test('the lobby template is a place: its MCP path and the variable its token is 
   assert.match(meta.agentUse, /reception/);
 });
 
+test('the pages template is a place: every guest publishes under its own name through the reception', () => {
+  const fs = require('fs'); const path = require('path'); const yaml = require('js-yaml');
+  const meta = yaml.load(fs.readFileSync(path.join(__dirname, '../../templates/agentpages/meta.yaml'), 'utf8'));
+  assert.deepStrictEqual(normalizePlace(meta.place), { mcp: '/mcp', auth: 'bearer', tokenEnv: 'HOTEL_TOKEN' });
+  const { config } = materializeDeploy(normalizeDeploy(meta.deploy), { DOMAIN: 'pages.example.eu', AGENT_NAME: 'pages' });
+  // Generated, and set in the container's environment, where AgentPages reads it.
+  assert.ok(config.HOTEL_TOKEN && config.HOTEL_TOKEN.length >= 32);
+  assert.match(meta.agentUse, /reception/);
+});
+
 test('the zeroclaw template turns pairing on and leaves an empty model key out of the environment', () => {
   // The image ships with require_pairing = false: on a public domain anyone
   // could read its config and memory (checked 2026-11-24).

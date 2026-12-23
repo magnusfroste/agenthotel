@@ -33,6 +33,12 @@
 // reproduces an old id) is never removed: Docker removes a singly tagged image
 // by id without complaint, and that would delete the image the agent runs.
 //
+// Nor is one that carries any other tag. Someone tagged it on purpose, and
+// removing it by id deletes that tag with it (2026-12-22: hermes-agenthotel
+// :1.0.7, the rollback image for the v1.0.8 rollout, was removed this way the
+// moment the last guest left it). Such an image is forgotten, not removed:
+// it is no longer dangling, so it is no longer this sweep's to clean.
+//
 // The list lives in memory. A panel restart forgets it, and the manual prune
 // (POST /api/docker/prune) still reclaims whatever it held.
 
@@ -104,6 +110,12 @@ function createReplacedImages(docker, { log = console } = {}) {
           replaced.delete(imageId);
           continue;
         }
+        const kept = await otherTags(imageId);
+        if (kept.length) {
+          replaced.delete(imageId);
+          log.log(`[Images] Keeping ${short}, the image ${entry.tag} replaced: it is tagged ${kept.join(', ')}`);
+          continue;
+        }
         if (inUse.has(imageId)) {
           if (!entry.heldLogged) {
             log.log(`[Images] Keeping ${short}, the image ${entry.tag} replaced: a container still uses it`);
@@ -141,6 +153,17 @@ function createReplacedImages(docker, { log = console } = {}) {
       return (await docker.getImage(tag).inspect()).Id === imageId;
     } catch (e) {
       return false;
+    }
+  }
+
+  // The tags an image still carries. An image that cannot be inspected has
+  // none we know of; the removal then decides (404 means it is gone already).
+  async function otherTags(imageId) {
+    try {
+      const { RepoTags } = await docker.getImage(imageId).inspect();
+      return (RepoTags || []).filter(t => t && t !== '<none>:<none>');
+    } catch (e) {
+      return [];
     }
   }
 
