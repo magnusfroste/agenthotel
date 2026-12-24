@@ -100,7 +100,7 @@ function CreateAgent() {
     <div key={field.key} className="form-group">
       <label>{field.label} {field.required && '*'}</label>
       {field.type === 'textarea' ? (
-        <textarea data-secret="" value={formData.config[field.key] || ''} onChange={(e) => handleConfigChange(field.key, e.target.value)} placeholder={field.default || ''} required={field.required} />
+        <textarea data-secret="" value={formData.config[field.key] || ''} onChange={(e) => handleConfigChange(field.key, e.target.value)} placeholder={field.default || field.placeholder || ''} required={field.required} />
       ) : field.type === 'select' ? (
         <select value={formData.config[field.key] || field.default || ''} onChange={(e) => handleConfigChange(field.key, e.target.value)} required={field.required}>
           <option value="">Select…</option>
@@ -237,8 +237,11 @@ function CreateAgent() {
         </div>
 
         {!isCompose && (() => {
-          const memMB = parseInt(formData.memoryLimit) || (capacity?.memory.defaultAgentMB ?? 1024)
-          const cpu = parseFloat(formData.cpuLimit) || (capacity?.cpu.defaultAgentCpus ?? 1)
+          // A template may set its own ceilings: show those, or the form
+          // promises a size the guest does not get.
+          const limits = selectedRuntime?.limits
+          const memMB = parseInt(formData.memoryLimit) || limits?.memoryMB || (capacity?.memory.defaultAgentMB ?? 1024)
+          const cpu = parseFloat(formData.cpuLimit) || limits?.cpus || (capacity?.cpu.defaultAgentCpus ?? 1)
           const maxMemMB = capacity?.memory.totalMB || 4096
           // Limits are ceilings rather than reservations, so oversubscription is
           // allowed — but the operator should know before, not after the first

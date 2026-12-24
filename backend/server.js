@@ -4201,6 +4201,14 @@ app.get('/api/runtimes', requireAuth, (req, res) => {
     defaultImage: plugin.defaultImage,
     defaultPort: plugin.defaultPort,
     configFields: plugin.configFields,
+    // A runtime that needs more than the host default gets it (createContainer),
+    // so the deploy form shows that size rather than the default.
+    limits: {
+      memoryMB: plugin.defaultMemoryMB
+        ? Math.max(parseInt(plugin.defaultMemoryMB) || 0, parseInt(process.env.DEFAULT_AGENT_MEM_MB) || 1024)
+        : null,
+      cpus: null
+    },
     // Surfaced so the provider screen can flag a model that is too small for a
     // runtime, without the frontend hardcoding a number the plugin owns.
     minContextTokens: plugin.minContextTokens || null,
