@@ -3,7 +3,8 @@
 // "Unknown runtime".
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { normalizeDeploy, normalizePlace, materializeDeploy } = require('../lib/templates');
+process.env.TEMPLATES_DIR = require('path').join(__dirname, '../../templates');
+const { normalizeDeploy, normalizePlace, materializeDeploy, listTemplates } = require('../lib/templates');
 
 test('a git-compose template keeps the repository, not just the compose file', () => {
   // A compose file that mounts its own repo's files cannot be carried as text.
@@ -224,6 +225,41 @@ test('the book template generates the agent key and the operator token, stays sm
   // The operator's token goes in a header, never in an address.
   assert.match(meta.instructions, /Authorization: Bearer <OPERATOR_TOKEN>" https:\/\/<domain>\/health\/books/);
   assert.match(meta.agentUse, /FlowWink/);
+});
+
+test('a form field keeps its example, and the example is never deployed', () => {
+  const deploy = normalizeDeploy({
+    runtime: 'git-app', repo: 'https://example.com/x.git',
+    env: [{ key: 'SMTP_URL', placeholder: 'smtp://user@example.com:587' }, { key: 'LANG_', default: 'sv' }]
+  });
+  assert.deepStrictEqual(deploy.env.map(f => f.placeholder), ['smtp://user@example.com:587', '']);
+  const { config } = materializeDeploy(deploy, {});
+  assert.strictEqual(config.SMTP_URL, undefined);
+  assert.strictEqual(config.LANG_, 'sv');
+});
+
+test('the limits chosen on the form win over the ones a template sets', () => {
+  for (const deploy of [
+    { runtime: 'git-app', repo: 'https://example.com/x.git', envFile: 'CPU_LIMIT=0.5\nMEMORY_LIMIT_MB=256\nA=1\n' },
+    { runtime: 'docker-app', image: 'x', envFile: 'CPU_LIMIT=0.5\nMEMORY_LIMIT_MB=256\nA=1\n' }
+  ].map(normalizeDeploy)) {
+    const own = materializeDeploy(deploy, {}).config;
+    assert.deepStrictEqual([own.MEMORY_LIMIT_MB, own.CPU_LIMIT], ['256', '0.5']);
+    const chosen = materializeDeploy(deploy, { MEMORY_LIMIT_MB: '1024', CPU_LIMIT: '2' }).config;
+    assert.deepStrictEqual([chosen.MEMORY_LIMIT_MB, chosen.CPU_LIMIT], ['1024', '2']);
+    // Only the limits: a line of the env file is still the template's.
+    assert.strictEqual(materializeDeploy(deploy, { A: '2' }).config.A, '1');
+  }
+});
+
+test('the library says what a template is built from and the limits it sets', () => {
+  const all = Object.fromEntries(listTemplates({}).map(t => [t.id, t]));
+  assert.strictEqual(all.book.defaultImage, 'git-app');
+  assert.deepStrictEqual(all.book.limits, { memoryMB: 256, cpus: 0.5 });
+  assert.match(all.n8n.defaultImage, /n8n/);
+  for (const t of Object.values(all)) {
+    if (t.deployRuntime !== 'compose') assert.notStrictEqual(t.defaultImage, 'compose', t.id);
+  }
 });
 
 test('a docker-app template generates its secrets, fills in the domain and keeps its data in a named volume', () => {

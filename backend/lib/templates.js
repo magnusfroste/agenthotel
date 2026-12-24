@@ -163,6 +163,8 @@ function normalizeDeploy(deploy) {
       type: ['text', 'password', 'number', 'textarea'].includes(text(f.type)) ? text(f.type) : 'text',
       required: Boolean(f.required),
       default: f.default === undefined ? '' : String(f.default),
+      // An example shown in the empty field. Unlike a default it is never deployed.
+      placeholder: f.placeholder === undefined ? '' : String(f.placeholder),
       description: text(f.description) || ''
     }));
 
@@ -235,6 +237,21 @@ function normalizeDeploy(deploy) {
 
 const NAMED_VOLUME_RE = /^[a-z0-9][a-z0-9_.-]{0,40}:\/[^:\s]+(:ro)?$/;
 
+// The ceilings a template sets for its guest are a suggestion the deploy form
+// shows, so what the operator chose there wins over the env file.
+const LIMIT_KEYS = ['MEMORY_LIMIT_MB', 'CPU_LIMIT', 'PIDS_LIMIT'];
+
+// The memory and CPU a template asks for, read from its env file so the form
+// can show what the guest will get. Null where the host's default applies.
+function templateLimits(deploy) {
+  const read = (key) => {
+    const line = new RegExp(`^\\s*${key}=\\s*([0-9.]+)\\s*$`, 'm').exec((deploy && deploy.envFile) || '');
+    const n = line ? parseFloat(line[1]) : NaN;
+    return n > 0 ? n : null;
+  };
+  return { memoryMB: read('MEMORY_LIMIT_MB'), cpus: read('CPU_LIMIT') };
+}
+
 // A single container has no .env: its environment is its config. Every line
 // of the env file becomes a key of its own, so the Environment tab can edit
 // it and the Credentials tab finds the generated ones. Generated secrets and
@@ -246,6 +263,9 @@ function envFileIntoConfig(config, envFile, values, context) {
     if (!t || t.startsWith('#')) continue;
     const at = t.indexOf('=');
     if (at > 0) config[t.slice(0, at).trim()] = t.slice(at + 1).trim();
+  }
+  for (const key of LIMIT_KEYS) {
+    if (values[key] !== undefined) config[key] = values[key];
   }
   for (const [key, value] of Object.entries(values)) {
     if (key in context || config[key] !== undefined) continue;
@@ -339,7 +359,8 @@ function summarizeCustom(id) {
     logo: text(meta.logo) || null,
     color: text(meta.color) || '#64748b',
     tags: list(meta.tags).filter(t => typeof t === 'string'),
-    defaultImage: (deploy && deploy.image) || (deploy ? 'compose' : ''),
+    // What it is built from: its image, or the runtime that builds or runs it.
+    defaultImage: deploy ? deploy.image || deploy.runtime : '',
     defaultPort: (deploy && deploy.port) || null,
     configFieldCount: deploy ? deploy.env.length : 0,
     hasMeta: true,
@@ -349,6 +370,7 @@ function summarizeCustom(id) {
     source: text(meta.source) || 'custom',
     custom: true,
     deployRuntime: deploy ? deploy.runtime : null,
+    limits: templateLimits(deploy),
     // A template whose deploy block does not parse is listed but not
     // deployable, rather than vanishing with no explanation.
     usable: Boolean(deploy)
