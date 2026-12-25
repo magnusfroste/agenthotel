@@ -23,6 +23,9 @@ function patch(text, modelBlock, mcpBlock = null, cwd = '', webapp = null, hotel
   return fs.readFileSync(file, 'utf8');
 }
 
+// Every patch also gives a file without a plugins block the load limit.
+const withPlugins = (text) => `${text}plugins:\n  load_timeout_seconds: 60\n`;
+
 const WEBAPP_ON = 'webapp:\n  enabled: true\n  host: 0.0.0.0\n  port: 9120\n  public_url: https://a.example.com\n';
 
 test('the webapp block replaces the one hermes wrote and leaves the rest', { skip: !python && 'no python3' }, () => {
@@ -167,16 +170,16 @@ test('the reception goes into the block the panel writes too', { skip: !python &
 
 test('a closed reception is taken out, and only the reception', { skip: !python && 'no python3' }, () => {
   const withHotel = patch(WRITTEN_BY_HERMES, null, null, '', null, HOTEL);
-  assert.strictEqual(patch(withHotel, null, null, '', null, HOTEL_OFF), WRITTEN_BY_HERMES, 'the file is as it was before the reception');
+  assert.strictEqual(patch(withHotel, null, null, '', null, HOTEL_OFF), withPlugins(WRITTEN_BY_HERMES), 'the file is as it was before the reception');
 
   // The last server gone, the block goes too rather than standing empty.
   const only = patch('terminal:\n  timeout: 180\n', null, null, '', null, HOTEL);
-  assert.strictEqual(patch(only, null, null, '', null, HOTEL_OFF), 'terminal:\n  timeout: 180\n');
+  assert.strictEqual(patch(only, null, null, '', null, HOTEL_OFF), withPlugins('terminal:\n  timeout: 180\n'));
 
   // A server someone else named hotel is theirs: it does not point at the reception.
   const theirs = 'mcp_servers:\n  hotel:\n    url: "https://booking.example/mcp"\n';
-  assert.strictEqual(patch(theirs, null, null, '', null, HOTEL_OFF), theirs);
-  assert.strictEqual(patch(WRITTEN_BY_HERMES, null, null, '', null, HOTEL_OFF), WRITTEN_BY_HERMES, 'nothing to take out is no change');
+  assert.strictEqual(patch(theirs, null, null, '', null, HOTEL_OFF), withPlugins(theirs));
+  assert.strictEqual(patch(WRITTEN_BY_HERMES, null, null, '', null, HOTEL_OFF), withPlugins(WRITTEN_BY_HERMES), 'nothing to take out is no change');
 });
 
 test('with the reception on, the name hotel is the reception\'s', { skip: !python && 'no python3' }, () => {
@@ -188,7 +191,7 @@ test('with the reception on, the name hotel is the reception\'s', { skip: !pytho
 
 test('a servers block written on one line is left alone rather than guessed at', { skip: !python && 'no python3' }, () => {
   const inline = 'mcp_servers: {lobby: {url: "http://lobby/mcp"}}\nterminal:\n  timeout: 180\n';
-  assert.strictEqual(patch(inline, null, null, '', null, HOTEL), inline);
+  assert.strictEqual(patch(inline, null, null, '', null, HOTEL), withPlugins(inline));
 });
 
 test('a name that is not a plain word is never written into the script', () => {
@@ -208,4 +211,28 @@ test('the screen block replaces the bot_desktop section hermes wrote and leaves 
 test('without a screen block the bot_desktop section is left as it is', { skip: !python && 'no python3' }, () => {
   const out = patch('bot_desktop:\n  geometry: 1920x1080\n', null);
   assert.deepStrictEqual(yaml.load(out).bot_desktop, { geometry: '1920x1080' });
+});
+
+// Without this the sign-in plugin is given up on after 10 seconds on a busy
+// host, and the web app then stays closed.
+test('plugins get a minute to load, beside what the block holds', { skip: !python && 'no python3' }, () => {
+  const before = 'plugins:\n  # Deadline for each Git clone\n  install_timeout: 300\n  enabled:\n    - google\n  disabled: []\nterminal:\n  timeout: 180\n';
+  const out = patch(before, null);
+  assert.deepStrictEqual(yaml.load(out), {
+    plugins: { load_timeout_seconds: 60, install_timeout: 300, enabled: ['google'], disabled: [] },
+    terminal: { timeout: 180 },
+  });
+  assert.strictEqual(patch(out, null), out, 'a second deploy adds nothing');
+});
+
+test('a guest with no plugins block gets one, also when the file lacks a last newline', { skip: !python && 'no python3' }, () => {
+  assert.deepStrictEqual(yaml.load(patch('memory:\n  enabled: true', null)), { memory: { enabled: true }, plugins: { load_timeout_seconds: 60 } });
+  assert.deepStrictEqual(yaml.load(patch('plugins: {}\n', null)), { plugins: { load_timeout_seconds: 60 } });
+  assert.deepStrictEqual(yaml.load(patch('plugins:\n    enabled:\n        - google\n', null)), { plugins: { load_timeout_seconds: 60, enabled: ['google'] } });
+});
+
+test('a limit the guest has set stays, and so does a block written on one line', { skip: !python && 'no python3' }, () => {
+  for (const text of ['plugins:\n  enabled: []\n  load_timeout_seconds: 0\n', 'plugins: { enabled: [google] }\n']) {
+    assert.strictEqual(patch(text, null), text);
+  }
 });

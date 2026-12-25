@@ -23,6 +23,14 @@
 // entry out, which is done only when its body holds `mark` (the reception's
 // address), so a server someone else gave that name is not removed by mistake.
 
+// plugins.load_timeout_seconds is filled in when the guest has no value of its
+// own. Hermes gives each plugin 10 seconds to load at gateway start, and the one
+// that signs people in is a plugin: when a busy host made it take 12, the web
+// app refused to open without it and answered 502 until somebody noticed
+// (jani 2026-12-17, magnus 2026-12-24). A plugin that is quick stays quick; the
+// limit only decides how long a slow one is waited for.
+const PLUGIN_LOAD_TIMEOUT = 60;
+
 function buildPatchScript(modelBlock, mcpBlock, terminalCwd, webappBlock, hotel, desktopBlock) {
   // Goes into the script as it is, so it is held to what a server name can be.
   const hotelName = hotel && /^[A-Za-z0-9_-]+$/.test(hotel.name || '') ? hotel.name : '';
@@ -147,6 +155,26 @@ if cwd:
             continue
         i += 1
     out = res
+
+def place_plugin_timeout(out):
+    line = 'load_timeout_seconds: ${PLUGIN_LOAD_TIMEOUT}\\n'
+    start = next((n for n, l in enumerate(out) if l.startswith('plugins:')), None)
+    if start is None:
+        if out and not out[-1].endswith('\\n'): out[-1] += '\\n'
+        return out + ['plugins:\\n', '  ' + line]
+    value = out[start][len('plugins:'):].split('#')[0].strip()
+    if value in ('{}', 'null', '~'):
+        out[start] = 'plugins:\\n'
+    elif value:
+        # Written on one line by hand. Not ours to take apart.
+        return out
+    entries = [l for l in out[start + 1:block_end(out, start)] if not filler(l)]
+    step = indent_of(entries[0]) if entries else 2
+    if any(indent_of(l) == step and l.strip().startswith('load_timeout_seconds:') for l in entries):
+        return out
+    return out[:start + 1] + [' ' * step + line] + out[start + 1:]
+
+out = place_plugin_timeout(out)
 
 open(path, 'w').write(''.join(out))
 `;
