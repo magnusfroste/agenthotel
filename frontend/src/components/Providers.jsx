@@ -3,7 +3,7 @@ import { authFetch, authFetchOk } from '../lib/auth';
 import { useToast } from './Toast';
 import OwnModelWizard from './OwnModelWizard';
 import ModelSearch from './ModelSearch';
-import { Plus, Edit, Trash2, CheckCircle, XCircle, Code, Cpu } from 'lucide-react';
+import { Plus, Edit, Trash2, CheckCircle, XCircle, Code, Cpu, Network } from 'lucide-react';
 
 // The prefix an agent's model field expects, derived exactly as the backend
 // derives the <SLUG>_API_KEY / _BASE_URL / _MODELS it injects: lowercase, letters
@@ -30,6 +30,9 @@ function Providers() {
   // The built-in providers the panel knows, with the ones already added marked.
   const [builtinList, setBuiltinList] = useState([])
   const [refreshing, setRefreshing] = useState({})
+  // LLM gateways among the hotel's own guests (Sluss-lite), and which are linked.
+  const [gateways, setGateways] = useState([])
+  const [linking, setLinking] = useState(null)
   const [formData, setFormData] = useState({
     name: '',
     type: 'openai',
@@ -45,6 +48,7 @@ function Providers() {
   useEffect(() => {
     fetchProviders();
     authFetch('/api/providers/builtin').then(r => r.json()).then(setBuiltinList).catch(() => {})
+    fetchGateways()
     authFetch('/api/settings').then(r => r.json())
       .then(s => setDefaultModel(s.default_model || ''))
       .catch(() => {});
@@ -62,6 +66,30 @@ function Providers() {
     } catch (err) {
       setDefaultModel(before)
       toast.error('Could not save the default model: ' + err.message)
+    }
+  }
+
+  function fetchGateways() {
+    authFetch('/api/providers/gateways').then(r => r.ok ? r.json() : []).then(setGateways).catch(() => {})
+  }
+
+  async function linkGateway(gateway) {
+    setLinking(gateway.id)
+    try {
+      const res = await authFetch('/api/providers/gateway', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId: gateway.id })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not add the gateway')
+      if (data.warning) toast.warning(data.warning)
+      else toast.success(`${data.name} added with ${data.models.length} models`)
+      fetchProviders()
+      fetchGateways()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setLinking(null)
     }
   }
 
@@ -148,11 +176,15 @@ function Providers() {
   }
 
   async function handleDelete(id) {
-    if (!confirm('Are you sure you want to delete this provider?')) return;
+    const { gateway } = providers.find(p => p.id === id) || {}
+    if (!confirm(gateway
+      ? 'Remove this gateway as a provider? The guest itself stays. Agents that use it need another model before their next redeploy.'
+      : 'Are you sure you want to delete this provider?')) return;
     try {
       const res = await authFetch(`/api/providers/${id}`, { method: 'DELETE' });
       if (res.ok) {
         fetchProviders();
+        fetchGateways();
         toast.success('Provider deleted');
       } else {
         toast.error('Failed to delete provider');
@@ -344,6 +376,21 @@ function Providers() {
         )
       })()}
 
+      {gateways.filter(g => !g.linked).map(g => (
+        <div key={g.id} className="settings-section" style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <Network size={20} />
+          <div style={{ flex: 1, minWidth: '16rem' }}>
+            <strong>{g.name}</strong> is an LLM gateway in this hotel.
+            <div style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginTop: '0.2rem' }}>
+              Add it as a provider and every agent gets a key of its own to it, on its next redeploy. Nothing to type in.
+            </div>
+          </div>
+          <button className="btn btn-primary" disabled={linking === g.id || g.status !== 'running'} onClick={() => linkGateway(g)}>
+            {linking === g.id ? 'Adding…' : g.status === 'running' ? 'Use as provider' : 'Not running'}
+          </button>
+        </div>
+      ))}
+
       {showOwn && (
         <OwnModelWizard existing={providers}
           onDone={() => { setShowOwn(false); fetchProviders(); }}
@@ -429,16 +476,16 @@ function Providers() {
                     Agents write models as <code>{providerSlug(formData.name) || 'name'}/model</code>. Renaming changes that for every agent on its next redeploy.
                   </div>
                 </div>
-                <div className="form-group">
+                {!editingProvider.gateway && <div className="form-group">
                   <label className="form-label">Base URL</label>
                   <input type="url" className="form-input" value={formData.baseUrl} required
                     onChange={(e) => setFormData({ ...formData, baseUrl: e.target.value })}
                     placeholder="https://gpu.example.com/v1" />
-                </div>
+                </div>}
               </>
             )}
 
-            {(formData.kind === 'builtin' || editingProvider) && (
+            {(formData.kind === 'builtin' || editingProvider) && !(editingProvider && editingProvider.gateway) && (
             <div className="form-group">
               <label className="form-label">API Key</label>
               <input
@@ -532,7 +579,7 @@ function Providers() {
               <div style={{ flex: 1 }}>
                 <h3 className="provider-card-title">{provider.name}</h3>
                 <div className="provider-card-meta">
-                  <span style={{ marginRight: '1rem' }}>{provider.builtin ? 'Built-in' : 'Your endpoint'}</span>
+                  <span style={{ marginRight: '1rem' }}>{provider.gateway ? 'Gateway in this hotel' : provider.builtin ? 'Built-in' : 'Your endpoint'}</span>
                   <span style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{provider.baseUrl}</span>
                   {!provider.apiKey && <span style={{ marginLeft: '1rem', color: 'var(--accent-yellow, #f59e0b)' }}>no key</span>}
                 </div>
@@ -566,7 +613,14 @@ function Providers() {
             </div>
 
             <div className="provider-card-info">
-              {provider.apiKey && (
+              {provider.gateway && (
+                <div style={{ marginBottom: '0.25rem', fontSize: '0.85rem' }}>
+                  {provider.gateway.guest
+                    ? <>Each agent has a key of its own, made when it is deployed and revoked when it is deleted. <strong>{provider.gateway.keys}</strong> {provider.gateway.keys === 1 ? 'agent has' : 'agents have'} one so far.</>
+                    : <span style={{ color: 'var(--accent-yellow, #f59e0b)' }}>The guest behind this gateway is gone. Remove it here, and give the agents another model.</span>}
+                </div>
+              )}
+              {provider.apiKey && !provider.gateway && (
                 <div style={{ marginBottom: '0.25rem' }}>
                   <strong>API Key:</strong> <span data-secret="">•••••{provider.apiKey.slice(-4)}</span>
                 </div>
