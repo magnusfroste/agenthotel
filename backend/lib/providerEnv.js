@@ -6,6 +6,7 @@
 // maps to its own env var; custom OpenAI-compatible providers (unknown
 // name) fall back to the OPENAI_API_KEY/OPENAI_BASE_URL slots.
 const { BUILTIN, slugify, effectiveBaseUrl, builtinFor } = require('./builtinProviders');
+const gatewayKeys = require('./gatewayKeys');
 
 // The canonical env slot per built-in provider, derived from the one registry
 // so a provider added there is injected here without a second edit.
@@ -41,7 +42,9 @@ function pinnedDefaultModel(value, providers) {
   return { model: id, reason: null };
 }
 
-async function injectProviderEnv(db, config, plugin) {
+// `agent` ({ id, name }) is who the config belongs to: a gateway in the hotel
+// gives each agent a key of its own (lib/gatewayKeys.js).
+async function injectProviderEnv(db, config, plugin, agent = null) {
   const finalConfig = { ...(config || {}) };
 
   // Agent runtimes need the provider credentials — that is what they are for.
@@ -55,7 +58,7 @@ async function injectProviderEnv(db, config, plugin) {
     if (wanted !== 'true' && wanted !== '1' && wanted !== 'yes') return finalConfig;
   }
 
-  const providers = db.prepare('SELECT name, type, apiKey, baseUrl, models FROM providers').all();
+  const providers = db.prepare('SELECT * FROM providers').all();
   // Canonical providers must be handled before custom OpenAI-compatible ones.
   // Both compete for the OPENAI_* slots on a first-writer-wins basis, so with
   // plain table order a custom provider that happened to be created earlier
@@ -80,8 +83,25 @@ async function injectProviderEnv(db, config, plugin) {
     // list is how a bare model name is traced back to it.
     const slugUpper = slug.toUpperCase();
     const own = !builtinFor(provider.name);
+    if (provider.gateway_agent) {
+      // The gateway itself is a guest too, and needs no key to its own door.
+      if (!agent || agent.id === provider.gateway_agent) continue;
+      try {
+        const given = await gatewayKeys.envFor(db, provider, agent, finalConfig);
+        if (given.baseUrl) finalConfig[`${slugUpper}_BASE_URL`] = given.baseUrl;
+        if (given.apiKey) finalConfig[`${slugUpper}_API_KEY`] = given.apiKey;
+      } catch (err) {
+        // The deploy goes on: the agent may use another provider, and the next
+        // redeploy asks again. The panel's key is not a substitute.
+        const msg = `${agent.name} got no key for ${provider.name}: ${err.message}. Redeploy it once the gateway answers`;
+        console.warn(`[ProviderEnv] ${msg}`);
+        try {
+          db.prepare('INSERT INTO events (type, agent_id, message) VALUES (?, ?, ?)').run('provider.key', agent.id, msg);
+        } catch (_) { /* event log is best-effort */ }
+      }
+    }
     if (slugUpper) {
-      if (!finalConfig[`${slugUpper}_API_KEY`] && provider.apiKey) {
+      if (!provider.gateway_agent && !finalConfig[`${slugUpper}_API_KEY`] && provider.apiKey) {
         finalConfig[`${slugUpper}_API_KEY`] = provider.apiKey;
       }
       if (own && !finalConfig[`${slugUpper}_BASE_URL`] && effectiveBaseUrl(provider)) {

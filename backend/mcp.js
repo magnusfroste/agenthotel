@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { injectProviderEnv } = require('./lib/providerEnv');
+const gatewayKeys = require('./lib/gatewayKeys');
 const { demuxDockerBuffer } = require('./lib/demux');
 const { execInAgent } = require('./lib/agentExec');
 const { containerNameFor } = require('./lib/containerFor');
@@ -531,7 +532,7 @@ function createMcpServer(db, docker, runtimes, deployAgent, removeAgentRoutes, e
         const id = `${runtime}-${name}-${Date.now()}`;
         // Auto-inject API keys from providers + default models (shared with
         // server.js /api/agents via lib/providerEnv.js).
-        const finalConfig = await injectProviderEnv(db, config, plugin);
+        const finalConfig = await injectProviderEnv(db, config, plugin, { id, name });
         let agentConfig;
         try {
           agentConfig = plugin.buildConfig({ name, domain, image, port, config: finalConfig });
@@ -800,6 +801,7 @@ function createMcpServer(db, docker, runtimes, deployAgent, removeAgentRoutes, e
         }
 
         db.prepare('DELETE FROM agents WHERE id = ?').run(args.agent_id);
+        await gatewayKeys.release(db, args.agent_id).catch(() => {});
         logEvent('agent.delete', args.agent_id, `Deleted agent ${agent.name} over MCP`);
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, deleted: args.agent_id }) }] };
       }
@@ -864,7 +866,7 @@ function createMcpServer(db, docker, runtimes, deployAgent, removeAgentRoutes, e
         }
 
         const plugin = runtimes[agent.runtime];
-        const deployConfig = await injectProviderEnv(db, config, plugin);
+        const deployConfig = await injectProviderEnv(db, config, plugin, agent);
         db.prepare("UPDATE agents SET config = ?, status = 'redeploying', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(JSON.stringify(deployConfig), args.agent_id);
 
         const applied = (async () => { try {

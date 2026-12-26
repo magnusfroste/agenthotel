@@ -11,6 +11,18 @@ Providers are configured once in the panel (**Providers** page) and shared by al
 
 Use **Test** on either to verify a model actually responds.
 
+### A gateway in the hotel: a key per agent
+
+With an ordinary provider every agent holds the same key. If [Sluss-lite](https://github.com/magnusfroste/sluss-eu/blob/main/docs/07-operations/sluss-lite.md) runs as a guest (`SLUSS_EDITION=lite`), the Providers page offers it as a provider: press **Use as provider**, and nothing has to be typed in. From then on:
+
+- each agent gets a key of its own at its next redeploy, made out to its name, so the gateway's Usage page shows who used what;
+- the real provider keys stay in the gateway, and one agent can be turned off on its Keys page without touching the others. A redeploy does not undo that. To give the agent a new key, remove `<GATEWAY>_API_KEY` from its Environment tab, save, and redeploy it;
+- deleting an agent revokes its key.
+
+Only agents get a key. A generic app does when it opts in with `INJECT_PROVIDER_ENV=true`. If the gateway does not answer, the deploy goes on without a key and the event log says so; redeploy the agent when the gateway is back.
+
+Put the real providers' keys on the gateway guest's own Environment tab. A key under Providers is copied to every agent.
+
 ### How providers reach agents
 
 On agent creation — and again on every redeploy — AgentHotel injects provider credentials as environment variables. Injection only fills *missing* keys, so manual edits on an agent's Environment tab are never overwritten.

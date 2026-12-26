@@ -21,6 +21,7 @@ const { pipeline } = require('stream/promises');
 // still moves past a dead one quickly.
 require('net').setDefaultAutoSelectFamilyAttemptTimeout(1000);
 const { injectProviderEnv } = require('./lib/providerEnv');
+const gatewayKeys = require('./lib/gatewayKeys');
 const { execInAgent, execAndWait } = require('./lib/agentExec');
 const { containerNameFor } = require('./lib/containerFor');
 const { demuxDockerBuffer } = require('./lib/demux');
@@ -159,6 +160,7 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )
 `);
+gatewayKeys.ensureSchema(db);
 const sessions = require('./lib/sessions');
 const acpBridge = require('./lib/acpBridge');
 // Every deploy's row and full log (lib/deployLog.js). A deploy a restart cut
@@ -2230,7 +2232,7 @@ app.post('/api/agents', requireAuth, async (req, res) => {
     createdId = id;
 
     // Auto-inject provider API keys + default models (shared with mcp.js).
-    const finalConfig = await injectProviderEnv(db, config, plugin);
+    const finalConfig = await injectProviderEnv(db, config, plugin, { id, name });
 
     const agentConfig = plugin.buildConfig({ name, domain, image, port, config: finalConfig });
 
@@ -2256,6 +2258,7 @@ app.post('/api/agents', requireAuth, async (req, res) => {
     // wiped other agents' rows.
     if (createdId) {
       db.prepare('DELETE FROM agents WHERE id = ?').run(createdId);
+      await gatewayKeys.release(db, createdId).catch(() => {});
     }
     res.status(500).json({ error: err.message });
   }
@@ -3298,6 +3301,7 @@ app.delete('/api/agents/:id', requireAuth, async (req, res) => {
 
     db.prepare('DELETE FROM agents WHERE id = ?').run(req.params.id);
     db.prepare('DELETE FROM reception_keys WHERE agent_id = ?').run(req.params.id);
+    await gatewayKeys.release(db, req.params.id).catch(() => {});
     logEvent('agent.delete', req.params.id, `Deleted agent ${agent.name}`);
     res.json({ deleted: true });
   } catch (err) {
@@ -3515,7 +3519,7 @@ app.put('/api/agents/:id', requireAuth, async (req, res) => {
     // added never got it — the operator's "redeploy" was a save, and nothing
     // in the panel told the two apart (ada, 2026-10-17). Keys removed in
     // this same request stay removed.
-    updatedConfig = await injectProviderEnv(db, updatedConfig, runtimes[agent.runtime]);
+    updatedConfig = await injectProviderEnv(db, updatedConfig, runtimes[agent.runtime], agent);
     if (Array.isArray(removeKeys)) for (const key of removeKeys) delete updatedConfig[key];
     let updatedDomain = domain !== undefined ? domain : agent.domain;
     // Values derived from the old domain follow it (see lib/orphans.js), unless
@@ -3769,7 +3773,7 @@ async function redeployAgent(agentId, { rebuildImage = false, trigger = null, re
   // created would otherwise never reach it. Injection only fills missing
   // keys, so manual env edits are never clobbered.
   const plugin = runtimes[agent.runtime];
-  const config = await injectProviderEnv(db, JSON.parse(agent.config || '{}'), plugin);
+  const config = await injectProviderEnv(db, JSON.parse(agent.config || '{}'), plugin, agent);
   const deployConfig = ref ? { ...config, GIT_REF: ref } : config;
   const key = JSON.stringify({ rebuildImage, image: agent.image, domain: agent.domain, port: agent.port, config: deployConfig });
   const remoteRevision = plugin && typeof plugin.remoteRevision === 'function'
@@ -4386,8 +4390,48 @@ app.get('/api/providers', requireAuth, (req, res) => {
     ...p,
     builtin: Boolean(builtinProviders.builtinFor(p.name)),
     baseUrl: builtinProviders.effectiveBaseUrl(p),
-    models: JSON.parse(p.models || '[]')
+    models: JSON.parse(p.models || '[]'),
+    // A gateway in the hotel: which guest, and how many agents hold a key.
+    ...(p.gateway_agent ? { gateway: gatewayOf(p.gateway_agent) } : {})
   })));
+});
+
+function gatewayOf(id) {
+  const guest = db.prepare('SELECT name FROM agents WHERE id = ?').get(id);
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM gateway_keys WHERE gateway_agent = ? AND agent_id != ?').get(id, gatewayKeys.PANEL);
+  return { id, guest: guest ? guest.name : null, keys: n };
+}
+
+// Guests that are an LLM gateway (Sluss-lite), and whether each is already a
+// provider here.
+app.get('/api/providers/gateways', requireAuth, (req, res) => {
+  const linked = new Set(db.prepare('SELECT gateway_agent FROM providers WHERE gateway_agent IS NOT NULL').all().map(p => p.gateway_agent));
+  res.json(db.prepare('SELECT id, name, status, config FROM agents').all().filter(gatewayKeys.isGateway)
+    .map(a => ({ id: a.id, name: a.name, status: a.status, linked: linked.has(a.id) })));
+});
+
+// Make a gateway guest a provider. The operator types nothing: the address is
+// the guest's own, and the panel asks it for a key.
+app.post('/api/providers/gateway', requireAuth, async (req, res) => {
+  const guest = db.prepare('SELECT * FROM agents WHERE id = ?').get(req.body && req.body.agentId);
+  if (!guest || !gatewayKeys.isGateway(guest)) return res.status(404).json({ error: 'No such gateway among the guests' });
+  if (builtinProviders.builtinFor(guest.name)) return res.status(409).json({ error: `${guest.name} is the name of a built-in provider` });
+  if (db.prepare('SELECT name FROM providers').all().some(p => builtinProviders.slugify(p.name) === builtinProviders.slugify(guest.name))) {
+    return res.status(409).json({ error: `A provider named ${guest.name} already exists` });
+  }
+  try {
+    const apiKey = await gatewayKeys.panelKey(db, guest.id);
+    const row = { id: `provider-${guest.name}-${Date.now()}`, name: guest.name, type: 'own', baseUrl: `${gatewayKeys.originOf(guest)}/v1`, apiKey, models: [] };
+    db.prepare('INSERT INTO providers (id, name, type, baseUrl, apiKey, models, gateway_agent) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(row.id, row.name, row.type, row.baseUrl, row.apiKey, '[]', guest.id);
+    logEvent('provider.gateway', guest.id, `${guest.name} is a provider: every agent gets a key of its own on its next redeploy`);
+    let warning = null;
+    try { row.models = await refreshProviderModels(row); } catch (err) { warning = `Added, but ${guest.name} did not list its models: ${err.message}`; }
+    if (!warning && !row.models.length) warning = `Added, but ${guest.name} serves no models yet: add them on its own Providers page`;
+    res.json({ id: row.id, name: row.name, models: row.models, warning });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
 });
 
 // What the form offers under "built-in", with the ones already added marked.
@@ -4403,6 +4447,12 @@ app.get('/api/providers/builtin', requireAuth, (req, res) => {
 // against.
 async function refreshProviderModels(row) {
   const { fetchProviderModels } = require('./lib/modelSelect');
+  if (row.gateway_agent) {
+    // The panel's key, or a new one when the gateway no longer knows it (its
+    // volume was replaced, or someone revoked it there).
+    row.apiKey = await gatewayKeys.panelKey(db, row.gateway_agent);
+    db.prepare('UPDATE providers SET apiKey = ? WHERE id = ?').run(row.apiKey, row.id);
+  }
   const listed = await fetchProviderModels(row);
   // Only what an agent can talk to: the default-model list and Automatic both
   // read this, and neither has a use for a transcription model.
@@ -4482,12 +4532,15 @@ function providerRowFromRequest(body, existing) {
   if (entry) {
     return { name: entry.name, type: 'builtin', baseUrl: entry.baseUrl, apiKey, models: existing ? JSON.parse(existing.models || '[]') : [] };
   }
-  const baseUrl = trimField(body.baseUrl) || (existing && existing.baseUrl) || '';
+  const gateway = existing && existing.gateway_agent;
+  const baseUrl = (!gateway && trimField(body.baseUrl)) || (existing && existing.baseUrl) || '';
   if (!/^https?:\/\//.test(baseUrl)) throw new Error('An endpoint of your own needs its base URL, starting with http:// or https://');
   let models = body.models;
   if (typeof models === 'string') models = models.split(',').map(m => m.trim()).filter(Boolean);
   if (!Array.isArray(models)) models = existing ? JSON.parse(existing.models || '[]') : [];
-  return { name, type: 'own', baseUrl: baseUrl.replace(/\/+$/, ''), apiKey, models };
+  // A gateway's address is its guest's and its key the panel's own: neither is
+  // typed in, so neither is taken from the request.
+  return { name, type: 'own', baseUrl: baseUrl.replace(/\/+$/, ''), apiKey: gateway ? existing.apiKey : apiKey, models };
 }
 
 // Saving a built-in fetches its models with the new key. The answer is part of
@@ -4542,7 +4595,7 @@ function forgetProviderEnv(provider) {
   for (const agent of db.prepare('SELECT id, config FROM agents').all()) {
     let config;
     try { config = JSON.parse(agent.config || '{}'); } catch (_) { continue; }
-    const next = withoutProviderEnv(config, provider);
+    const next = withoutProviderEnv(config, { ...provider, apiKey: gatewayKeys.injectedKey(db, provider, agent.id) });
     if (Object.keys(next).length !== Object.keys(config).length) {
       db.prepare('UPDATE agents SET config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(JSON.stringify(next), agent.id);
       changed++;
@@ -4558,6 +4611,9 @@ app.delete('/api/providers/:id', requireAuth, (req, res) => {
     if (existing) {
       const n = forgetProviderEnv(existing);
       if (n) logEvent('provider.deleted', null, `${existing.name} deleted: its env removed from ${n} agent(s) — redeploy them to apply`);
+      // Only the panel's key goes now. The agents run on theirs until they are
+      // redeployed, and lose them when they are deleted.
+      if (existing.gateway_agent) gatewayKeys.release(db, gatewayKeys.PANEL, { gatewayId: existing.gateway_agent }).catch(() => {});
     }
     res.json({ deleted: true });
   } catch (err) {
@@ -5104,6 +5160,8 @@ app.post('/api/system/import', requireAuth, (req, res) => {
             p.created_at || new Date().toISOString());
           summary.providers.imported++;
         }
+        // Agents keep their ids here, so a gateway's row still finds its guest.
+        if (p.gateway_agent) db.prepare('UPDATE providers SET gateway_agent = ? WHERE id = ?').run(p.gateway_agent, existing ? existing.id : p.id);
       }
 
       const upsertSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -6630,6 +6688,8 @@ listen(async () => {
   setTimeout(() => { strainRound(); setInterval(strainRound, 5 * 60 * 1000); }, 150 * 1000);
   // Nightly backups (lib/backups.js): due once a day at the configured hour.
   setInterval(checkBackupSchedule, 10 * 60 * 1000);
+  // Keys of deleted agents whose gateway did not answer when they left.
+  setInterval(() => gatewayKeys.releaseGone(db).catch(() => {}), 60 * 60 * 1000);
   // Uploads a restart cut off carry on (lib/backups.js, the upload queue).
   setTimeout(() => drainUploads().catch(err => console.error('[Backup] Upload queue failed:', err.message)), 30 * 1000);
   setInterval(() => {

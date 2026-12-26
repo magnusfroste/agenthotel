@@ -269,7 +269,7 @@ Three containers, one `docker-compose.yml`:
 | Agents | `GET/POST /api/agents`, `GET/PUT/DELETE /api/agents/:id`, `/start`, `/stop`, `/redeploy`, `/logs`, `/terminal` (WS) |
 | Observability | `GET /api/agents/:id/stats`, `GET /api/agents/:id/uptime`, `GET /api/events` |
 | Templates | `GET /api/templates`, `GET /api/templates/:id`, `GET /api/runtimes` |
-| Providers | `GET/POST /api/providers`, `PUT/DELETE /api/providers/:id`, `/test`, `/models` |
+| Providers | `GET/POST /api/providers`, `PUT/DELETE /api/providers/:id`, `/test`, `/models`, `GET /api/providers/gateways`, `POST /api/providers/gateway` |
 | Domains & TLS | `GET /api/domains`, `DELETE /api/domains/:id`, `GET /api/certificates` |
 | System | `GET /api/system/stats`, `/status`, `/version`, `/check-update`, `/upgrade-log`, `POST /api/system/upgrade`, `/api/docker/prune`, `GET /api/docker/cleanup-history` |
 | Auth | `GET/POST /api/setup`, `POST /api/login`, Bearer token for everything else |
